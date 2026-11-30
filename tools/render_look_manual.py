@@ -177,8 +177,15 @@ def apply_halation_rgb(rgb, strength, radius_idx, thresh_idx, area_limit_idx=0, 
     h, w, _ = rgb.shape
     y, u, v = rgb_to_yuv_bt601(rgb)
 
-    thresh = [185, 205, 224, 238, 248][min(4, max(0, thresh_idx))]
-    denom = max(1, 255 - thresh)
+    knee = [148, 172, 196, 216, 232][min(4, max(0, thresh_idx))]
+    denom = max(1, 255 - knee)
+    ex_lut = np.zeros(256, dtype=np.int32)
+    for yv in range(knee + 1, 256):
+        t = min(255, ((yv - knee) * 255) // denom)
+        t2 = (t * t + 128) >> 8
+        t3 = (t2 * t + 128) >> 8
+        ex_lut[yv] = min(255, (t2 * 3 + t3 * 5 + 4) >> 3)
+
     gh = max(2, (h + grid_step - 1) // grid_step)
     gw = max(2, (w + grid_step - 1) // grid_step)
 
@@ -191,18 +198,54 @@ def apply_halation_rgb(rgb, strength, radius_idx, thresh_idx, area_limit_idx=0, 
             x0 = gx * grid_step
             x1 = min(w, x0 + grid_step)
             ymax = int(np.max(y[y0:y1, x0:x1]))
-            if ymax > thresh:
-                bright_cells += 1
-                grid[gy, gx] = min(255, ((ymax - thresh) * 255) // denom)
+            ex = int(ex_lut[ymax])
+            if ex > 0:
+                if ex >= 24:
+                    bright_cells += 1
+                grid[gy, gx] = ex
 
     area_denoms = [0, 2, 3, 5, 8, 12, 20]
     if area_limit_idx > 0 and bright_cells * area_denoms[min(6, area_limit_idx)] > gw * gh:
         return rgb.copy()
 
-    r = [1, 2, 4, 7, 11, 16][min(5, max(0, radius_idx))]
+    r_idx = min(5, max(0, radius_idx))
+    r_core = [1, 2, 3, 5, 7, 10][r_idx]
+    for _ in range(2):
+        grid = box_blur_1d(grid, r_core, axis=1)
+        grid = box_blur_1d(grid, r_core, axis=0)
+
+    # Dual-scale outer bloom on 1/2-grid (1/8 full res) blended back into core
+    gw2 = (gw + 1) >> 1
+    gh2 = (gh + 1) >> 1
+    wide = np.zeros((gh2, gw2), dtype=np.int32)
+    for wy in range(gh2):
+        sy0 = wy * 2
+        sy1 = min(gh - 1, sy0 + 1)
+        for wx in range(gw2):
+            sx0 = wx * 2
+            sx1 = min(gw - 1, sx0 + 1)
+            wide[wy, wx] = (int(grid[sy0, sx0]) + int(grid[sy0, sx1]) + int(grid[sy1, sx0]) + int(grid[sy1, sx1]) + 2) >> 2
+
+    r_wide = [2, 4, 7, 11, 16, 22][r_idx]
     for _ in range(3):
-        grid = box_blur_1d(grid, r, axis=1)
-        grid = box_blur_1d(grid, r, axis=0)
+        wide = box_blur_1d(wide, r_wide, axis=1)
+        wide = box_blur_1d(wide, r_wide, axis=0)
+
+    wy_c = np.clip(np.arange(gh, dtype=np.float32) * 0.5, 0, gh2 - 1)
+    wx_c = np.clip(np.arange(gw, dtype=np.float32) * 0.5, 0, gw2 - 1)
+    wy0 = np.clip(np.floor(wy_c).astype(np.int32), 0, max(0, gh2 - 2))
+    wx0 = np.clip(np.floor(wx_c).astype(np.int32), 0, max(0, gw2 - 2))
+    wy1 = np.minimum(gh2 - 1, wy0 + 1)
+    wx1 = np.minimum(gw2 - 1, wx0 + 1)
+    wfy = (wy_c - wy0)[:, None]
+    wfx = (wx_c - wx0)[None, :]
+    w_up = (
+        wide[wy0[:, None], wx0[None, :]] * (1 - wfy) * (1 - wfx)
+        + wide[wy0[:, None], wx1[None, :]] * (1 - wfy) * wfx
+        + wide[wy1[:, None], wx0[None, :]] * wfy * (1 - wfx)
+        + wide[wy1[:, None], wx1[None, :]] * wfy * wfx
+    ).astype(np.int32)
+    grid = np.minimum(255, (grid * 170 + w_up * 150) >> 8)
 
     # Upsample grid bilinearly to image size
     gy_c = np.clip(np.arange(h, dtype=np.float32) / grid_step, 0, gh - 1)
@@ -220,12 +263,13 @@ def apply_halation_rgb(rgb, strength, radius_idx, thresh_idx, area_limit_idx=0, 
 
     halo_gain = [0, 40, 80, 130, 190, 255][min(5, max(0, strength))]
     g = (g_full * halo_gain) >> 8
+    warm = np.minimum(128, g)
     edge_fade = np.where(y < 220, 256, (255 - y) * 7)
-    dY = (g * 3) >> 3
+    dY = (g * (64 + (warm >> 2))) >> 8
     cg = (g * edge_fade) >> 8
     y = clamp_u8(y + dY)
-    u = clamp_u8(u - (cg >> 2))
-    v = clamp_u8(v + (cg >> 1))
+    u = clamp_u8(u - ((cg * (32 + (warm >> 2))) >> 8))
+    v = clamp_u8(v + ((cg * (128 + (warm >> 2))) >> 8))
     return yuv_to_rgb_bt601(y, u, v)
 
 

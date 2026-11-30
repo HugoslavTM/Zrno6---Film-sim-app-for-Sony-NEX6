@@ -826,8 +826,8 @@ static uint8_t *build_halation_map(
 ) {
     *outRowNonZero = NULL;
     if (w < 16 || h < 16) return NULL;
-    int gw = (int)((w + 7u) >> 3);
-    int gh = (int)((h + 7u) >> 3);
+    int gw = (int)((w + 3u) >> 2);
+    int gh = (int)((h + 3u) >> 2);
     size_t gridBytes = (size_t)gw * (size_t)gh;
     unsigned pairs = w >> 1;
     size_t rowBytes = (size_t)pairs * 4u;
@@ -842,26 +842,32 @@ static uint8_t *build_halation_map(
         return NULL;
     }
 
-    static const int kThresh[5] = { 185, 205, 224, 238, 248 };
+    /* Smooth soft-knee nonlinear curve (~t^2.55) so weak lights glow gently
+       while intense highlights bloom strongly. */
+    static const int kKnee[5] = { 148, 172, 196, 216, 232 };
     int idxTh = (threshLevel < 0) ? 0 : (threshLevel > 4 ? 4 : threshLevel);
-    const int thresh = kThresh[idxTh];
-    int denom = 255 - thresh;
+    const int knee = kKnee[idxTh];
+    int denom = 255 - knee;
     if (denom < 1) denom = 1;
     uint8_t exLut[256];
     for (int y = 0; y < 256; y++) {
-        if (y <= thresh) {
+        if (y <= knee) {
             exLut[y] = 0;
         } else {
-            int ex = ((y - thresh) * 255) / denom;
+            int t = ((y - knee) * 255) / denom;
+            if (t > 255) t = 255;
+            int t2 = (t * t + 128) >> 8;
+            int t3 = (t2 * t + 128) >> 8;
+            int ex = (t2 * 3 + t3 * 5 + 4) >> 3;
             exLut[y] = (uint8_t)(ex > 255 ? 255 : ex);
         }
     }
 
     unsigned brightCells = 0u;
-    for (unsigned row = 0; row < h; row += 8u) {
+    for (unsigned row = 0; row < h; row += 4u) {
         memcpy(rowBuf, imgBase + (size_t)row * stride, rowBytes);
         const uint32_t *lp = (const uint32_t *)rowBuf;
-        int gy = (int)(row >> 3);
+        int gy = (int)(row >> 2);
         if (gy >= gh) gy = gh - 1;
         uint8_t *grow = grid + (size_t)gy * (size_t)gw;
         for (unsigned col = 0; col < pairs; col++) {
@@ -870,9 +876,9 @@ static uint8_t *build_halation_map(
             int y1 = (int)(px >> 24);
             int ex = (int)exLut[(y0 > y1) ? y0 : y1];
             if (ex > 0) {
-                int gx = (int)(col >> 2);
+                int gx = (int)(col >> 1);
                 if (gx >= gw) gx = gw - 1;
-                if (grow[gx] == 0) brightCells++;
+                if (grow[gx] < 24 && ex >= 24) brightCells++;
                 if (ex > (int)grow[gx]) grow[gx] = (uint8_t)ex;
             }
         }
@@ -893,15 +899,64 @@ static uint8_t *build_halation_map(
         }
     }
 
-    static const int kRad16[6] = { 1, 2, 4, 7, 11, 16 };
-    static const int kRad4[6]  = { 1, 1, 2, 4,  6,  8 };
     int idxRad = (radiusLevel < 0) ? 0 : (radiusLevel > 5 ? 5 : radiusLevel);
-    int r = (w >= 3200u) ? kRad16[idxRad] : kRad4[idxRad];
-    for (int pass = 0; pass < 3; pass++) {
-        box_blur_1d_h(grid, tmp, gw, gh, r);
-        box_blur_1d_v(tmp, grid, gw, gh, r);
+    static const int kCore16[6] = { 1, 2, 3, 5, 7, 10 };
+    static const int kCore4[6]  = { 1, 1, 2, 3, 4,  5 };
+    int rCore = (w >= 3200u) ? kCore16[idxRad] : kCore4[idxRad];
+    for (int pass = 0; pass < 2; pass++) {
+        box_blur_1d_h(grid, tmp, gw, gh, rCore);
+        box_blur_1d_v(tmp, grid, gw, gh, rCore);
     }
     free(tmp);
+
+    /* Dual-scale outer bloom on 1/8 grid, blended back into 1/4 core */
+    int gw2 = (gw + 1) >> 1;
+    int gh2 = (gh + 1) >> 1;
+    size_t wideBytes = (size_t)gw2 * (size_t)gh2;
+    uint8_t *wideGrid = (uint8_t *)malloc(wideBytes);
+    uint8_t *wideTmp = (uint8_t *)malloc(wideBytes);
+    if (wideGrid && wideTmp) {
+        for (int wy = 0; wy < gh2; wy++) {
+            int sy0 = wy << 1;
+            int sy1 = (sy0 + 1 < gh) ? (sy0 + 1) : sy0;
+            const uint8_t *sr0 = grid + (size_t)sy0 * (size_t)gw;
+            const uint8_t *sr1 = grid + (size_t)sy1 * (size_t)gw;
+            uint8_t *wr = wideGrid + (size_t)wy * (size_t)gw2;
+            for (int wx = 0; wx < gw2; wx++) {
+                int sx0 = wx << 1;
+                int sx1 = (sx0 + 1 < gw) ? (sx0 + 1) : sx0;
+                wr[wx] = (uint8_t)(((int)sr0[sx0] + (int)sr0[sx1] + (int)sr1[sx0] + (int)sr1[sx1] + 2) >> 2);
+            }
+        }
+        static const int kWide16[6] = { 2, 4, 7, 11, 16, 22 };
+        static const int kWide4[6]  = { 1, 2, 4,  6,  8, 11 };
+        int rWide = (w >= 3200u) ? kWide16[idxRad] : kWide4[idxRad];
+        for (int pass = 0; pass < 3; pass++) {
+            box_blur_1d_h(wideGrid, wideTmp, gw2, gh2, rWide);
+            box_blur_1d_v(wideTmp, wideGrid, gw2, gh2, rWide);
+        }
+        for (int gy = 0; gy < gh; gy++) {
+            int wy0 = gy >> 1;
+            int wy1 = (wy0 + 1 < gh2) ? (wy0 + 1) : wy0;
+            int fy = gy & 1;
+            int ify = 2 - fy;
+            const uint8_t *wr0 = wideGrid + (size_t)wy0 * (size_t)gw2;
+            const uint8_t *wr1 = wideGrid + (size_t)wy1 * (size_t)gw2;
+            uint8_t *grow = grid + (size_t)gy * (size_t)gw;
+            for (int gx = 0; gx < gw; gx++) {
+                int wx0 = gx >> 1;
+                int wx1 = (wx0 + 1 < gw2) ? (wx0 + 1) : wx0;
+                int fx = gx & 1;
+                int ifx = 2 - fx;
+                int wVal = ((int)wr0[wx0] * ifx * ify + (int)wr0[wx1] * fx * ify
+                          + (int)wr1[wx0] * ifx * fy  + (int)wr1[wx1] * fx * fy + 2) >> 2;
+                int v = ((int)grow[gx] * 170 + wVal * 150) >> 8;
+                grow[gx] = (uint8_t)(v > 255 ? 255 : v);
+            }
+        }
+    }
+    free(wideTmp);
+    free(wideGrid);
 
     uint8_t *rowNZ = (uint8_t *)calloc((size_t)gh, 1);
     if (rowNZ) {
@@ -1175,11 +1230,11 @@ static void apply_halation_row(
     const uint8_t *haloGrid, int haloGw, int haloGh,
     unsigned row, int haloGain
 ) {
-    int gy0 = (int)(row >> 3);
+    int gy0 = (int)(row >> 2);
     if (gy0 >= haloGh) gy0 = haloGh - 1;
     int gy1 = (gy0 + 1 < haloGh) ? (gy0 + 1) : gy0;
-    int fy = (int)(row & 7u);
-    int ify = 8 - fy;
+    int fy = (int)(row & 3u);
+    int ify = 4 - fy;
     const uint8_t *hr0 = haloGrid + (size_t)gy0 * (size_t)haloGw;
     const uint8_t *hr1 = haloGrid + (size_t)gy1 * (size_t)haloGw;
 
@@ -1188,15 +1243,13 @@ static void apply_halation_row(
         int gx1 = (gx + 1 < haloGw) ? (gx + 1) : gx;
         uint8_t a0 = hr0[gx], b0 = hr1[gx], a1 = hr0[gx1], b1 = hr1[gx1];
         if ((a0 | b0 | a1 | b1) == 0) {
-            col += 4u;
+            col += 2u;
             continue;
         }
         int v0 = (int)a0 * ify + (int)b0 * fy;
         int v1 = (int)a1 * ify + (int)b1 * fy;
-        int dv = v1 - v0;
-        int acc = v0 << 2;
-        for (int k = 0; k < 4 && col < pairs; k++, col++, acc += dv) {
-            int hVal = (acc + 16) >> 5;
+        for (int k = 0; k < 2 && col < pairs; k++, col++) {
+            int hVal = (k == 0) ? ((v0 * 2 + 4) >> 3) : ((v0 + v1 + 4) >> 3);
             if (hVal <= 0) continue;
             uint32_t px = lp[col];
             int nu = (int)(px & 0xFFu);
@@ -1205,14 +1258,15 @@ static void apply_halation_row(
             int ny1 = (int)(px >> 24);
 
             int g = (hVal * haloGain) >> 8;
+            int warm = (g > 128) ? 128 : g;
             int ym = (ny0 + ny1) >> 1;
             int edgeFade = (ym < 220) ? 256 : ((255 - ym) * 7);
-            int dY = (g * 3) >> 3;
+            int dY = (g * (64 + (warm >> 2))) >> 8;
             ny0 = clamp_u8(ny0 + dY);
             ny1 = clamp_u8(ny1 + dY);
             int cg = (g * edgeFade) >> 8;
-            nu = clamp_u8(nu - (cg >> 2));
-            nv = clamp_u8(nv + (cg >> 1));
+            nu = clamp_u8(nu - ((cg * (32 + (warm >> 2))) >> 8));
+            nv = clamp_u8(nv + ((cg * (128 + (warm >> 2))) >> 8));
 
             lp[col] = (uint32_t)nu | ((uint32_t)ny0 << 8) | ((uint32_t)nv << 16) | ((uint32_t)ny1 << 24);
         }
@@ -1639,7 +1693,7 @@ static void *uyvy_worker_entry(void *arg) {
             memcpy(rowBuf, src, rowBytes);
             apply_lut_row_half((uint32_t *)rowBuf, pairs, wkr, localReady, &localDenied);
             if (haloGain > 0 && wkr->haloGrid) {
-                int gy0 = (int)(row >> 3);
+                int gy0 = (int)(row >> 2);
                 if (gy0 >= wkr->haloGh) gy0 = wkr->haloGh - 1;
                 int gy1 = (gy0 + 1 < wkr->haloGh) ? (gy0 + 1) : gy0;
                 if (!wkr->haloRowNonZero || (wkr->haloRowNonZero[gy0] | wkr->haloRowNonZero[gy1])) {
@@ -1688,7 +1742,7 @@ static void *uyvy_worker_entry(void *arg) {
             memcpy(rowBuf, src, rowBytes);
             apply_lut_row_full((uint32_t *)rowBuf, pairs, wkr, localReady, &localDenied);
             if (haloGain > 0 && wkr->haloGrid) {
-                int gy0 = (int)(row >> 3);
+                int gy0 = (int)(row >> 2);
                 if (gy0 >= wkr->haloGh) gy0 = wkr->haloGh - 1;
                 int gy1 = (gy0 + 1 < wkr->haloGh) ? (gy0 + 1) : gy0;
                 if (!wkr->haloRowNonZero || (wkr->haloRowNonZero[gy0] | wkr->haloRowNonZero[gy1])) {
