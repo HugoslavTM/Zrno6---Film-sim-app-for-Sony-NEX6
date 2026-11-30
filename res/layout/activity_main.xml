@@ -1,0 +1,734 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <SurfaceView
+        android:id="@+id/surfaceView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- Subtle Center AF Reticle (full-screen overlay, stays VISIBLE to avoid SurfaceView region flicker) -->
+    <com.nex6.filmsim.ReticleOverlayView
+        android:id="@+id/afReticle"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+
+    <!-- LCD Corner Overlays (0..532px live-view area) -->
+    <TextView
+        android:id="@+id/lcdLutTitleText"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_alignParentLeft="true"
+        android:layout_alignParentTop="true"
+        android:layout_marginLeft="8px"
+        android:layout_marginTop="6px"
+        android:maxWidth="520px"
+        android:background="#88120F0C"
+        android:paddingLeft="8px"
+        android:paddingRight="8px"
+        android:paddingTop="3px"
+        android:paddingBottom="3px"
+        android:singleLine="true"
+        android:text="FUJI CLASSIC CHROME"
+        android:textColor="#E09F5A"
+        android:textSize="16px"
+        android:textStyle="bold" />
+
+    <LinearLayout
+        android:id="@+id/lcdBottomBox"
+        android:layout_width="520px"
+        android:layout_height="wrap_content"
+        android:layout_alignParentLeft="true"
+        android:layout_alignParentBottom="true"
+        android:layout_marginLeft="8px"
+        android:layout_marginBottom="6px"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/statusText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="#88120F0C"
+            android:paddingLeft="8px"
+            android:paddingRight="8px"
+            android:paddingTop="3px"
+            android:paddingBottom="3px"
+            android:singleLine="true"
+            android:text="Ready"
+            android:textColor="#F3E9D2"
+            android:textSize="15px"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/legendText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:maxWidth="520px"
+            android:background="#88120F0C"
+            android:paddingLeft="8px"
+            android:paddingRight="8px"
+            android:paddingTop="3px"
+            android:paddingBottom="4px"
+            android:singleLine="false"
+            android:maxLines="2"
+            android:lineSpacingExtra="2px"
+            android:text="Lt:LUT · Rt:ISO · Dn:EV · Up:Disp · OK:EVF\nRec:FX · Del:AF · Fn:4M/Hold:A* · AEL:WiFi"
+            android:textColor="#D6C9B8"
+            android:textSize="15px" />
+    </LinearLayout>
+
+    <!-- LCD Right-Pillar Sidebar (538..640px unused black bar) -->
+    <LinearLayout
+        android:id="@+id/rightSidebar"
+        android:layout_width="102px"
+        android:layout_height="match_parent"
+        android:layout_alignParentRight="true"
+        android:background="#EB120F0C"
+        android:orientation="vertical"
+        android:paddingLeft="5px"
+        android:paddingRight="5px"
+        android:paddingTop="8px"
+        android:paddingBottom="8px">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:paddingLeft="4px"
+            android:paddingRight="4px"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/modeBadgeText"
+                android:layout_width="0px"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:singleLine="true"
+                android:text="A"
+                android:textColor="#E09F5A"
+                android:textSize="24px"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/sideFlashText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:singleLine="true"
+                android:text="FLS"
+                android:textColor="#E09F5A"
+                android:textSize="15px"
+                android:textStyle="bold"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/shutterText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingLeft="4px"
+            android:paddingRight="4px"
+            android:paddingTop="6px"
+            android:singleLine="true"
+            android:text="--"
+            android:textColor="#F3E9D2"
+            android:textSize="19px"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/apertureText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingLeft="4px"
+            android:paddingRight="4px"
+            android:paddingTop="2px"
+            android:singleLine="true"
+            android:text="F--"
+            android:textColor="#F3E9D2"
+            android:textSize="19px"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/isoText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6px"
+            android:paddingLeft="4px"
+            android:paddingRight="4px"
+            android:paddingTop="3px"
+            android:paddingBottom="3px"
+            android:singleLine="true"
+            android:text="ISO Auto"
+            android:textColor="#F3E9D2"
+            android:textSize="17px"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/evText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2px"
+            android:paddingLeft="4px"
+            android:paddingRight="4px"
+            android:paddingTop="3px"
+            android:paddingBottom="3px"
+            android:singleLine="true"
+            android:text="+0.0EV"
+            android:textColor="#F3E9D2"
+            android:textSize="17px"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/focusText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingLeft="4px"
+            android:paddingRight="4px"
+            android:paddingTop="4px"
+            android:singleLine="true"
+            android:text="AF-S"
+            android:textColor="#B8A99A"
+            android:textSize="17px"
+            android:textStyle="bold" />
+
+        <View
+            android:layout_width="1px"
+            android:layout_height="0px"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/sideFxText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingLeft="4px"
+            android:paddingRight="4px"
+            android:singleLine="true"
+            android:text="G2"
+            android:textColor="#D6C9B8"
+            android:textSize="16px"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/sideOutText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingLeft="4px"
+            android:paddingRight="4px"
+            android:paddingTop="2px"
+            android:singleLine="true"
+            android:text="HW16·SIM"
+            android:textColor="#B8A99A"
+            android:textSize="15px" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingLeft="4px"
+            android:paddingRight="4px"
+            android:paddingTop="4px"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/sideLutIdxText"
+                android:layout_width="0px"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:singleLine="true"
+                android:text="1/59"
+                android:textColor="#8E8174"
+                android:textSize="15px" />
+
+            <TextView
+                android:id="@+id/batteryText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:singleLine="true"
+                android:text=""
+                android:textColor="#F3E9D2"
+                android:textSize="15px"
+                android:textStyle="bold"
+                android:visibility="gone" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- EVF Slim Letterbox Bars (4:3 EVF only) -->
+    <LinearLayout
+        android:id="@+id/evfTopBar"
+        android:layout_width="match_parent"
+        android:layout_height="28px"
+        android:layout_alignParentTop="true"
+        android:background="#CC120F0C"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingLeft="10px"
+        android:paddingRight="10px"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/evfLutTitleText"
+            android:layout_width="0px"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:singleLine="true"
+            android:text="FUJI CLASSIC CHROME"
+            android:textColor="#E09F5A"
+            android:textSize="15px"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/evfFlashText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingRight="8px"
+            android:singleLine="true"
+            android:text="FLASH"
+            android:textColor="#E09F5A"
+            android:textSize="13px"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/evfMetaText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:singleLine="true"
+            android:text="1/59 · G2 · HW16 · SIM"
+            android:textColor="#D6C9B8"
+            android:textSize="13px" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/evfBottomBar"
+        android:layout_width="match_parent"
+        android:layout_height="28px"
+        android:layout_alignParentBottom="true"
+        android:background="#CC120F0C"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingLeft="10px"
+        android:paddingRight="10px"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/evfModeText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingRight="10px"
+            android:singleLine="true"
+            android:text="A"
+            android:textColor="#E09F5A"
+            android:textSize="15px"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/evfShutterText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingRight="10px"
+            android:singleLine="true"
+            android:text="--"
+            android:textColor="#F3E9D2"
+            android:textSize="14px"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/evfApertureText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingRight="10px"
+            android:singleLine="true"
+            android:text="F--"
+            android:textColor="#F3E9D2"
+            android:textSize="14px"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/evfIsoText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingLeft="4px"
+            android:paddingRight="4px"
+            android:singleLine="true"
+            android:text="ISO Auto"
+            android:textColor="#F3E9D2"
+            android:textSize="14px"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/evfEvText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginLeft="6px"
+            android:paddingLeft="4px"
+            android:paddingRight="4px"
+            android:singleLine="true"
+            android:text="+0.0EV"
+            android:textColor="#F3E9D2"
+            android:textSize="14px"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/evfFocusText"
+            android:layout_width="0px"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:paddingLeft="10px"
+            android:singleLine="true"
+            android:text="AF-S"
+            android:textColor="#B8A99A"
+            android:textSize="13px"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/evfBatteryText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:singleLine="true"
+            android:text=""
+            android:textColor="#F3E9D2"
+            android:textSize="13px"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Full-Screen Data-Only Dashboard (LCD only; EVF continues normally) -->
+    <LinearLayout
+        android:id="@+id/dataDashboard"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#120F0C"
+        android:orientation="vertical"
+        android:padding="14dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:paddingBottom="6dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="NEX-6 FILM SIM"
+                android:textColor="#E09F5A"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:paddingLeft="10dp"
+                android:text="DATA DASHBOARD · EVF ACTIVE"
+                android:textColor="#8FBC8F"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/dataFlashText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingRight="10dp"
+                android:text="FLASH"
+                android:textColor="#E09F5A"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/dataBatteryText"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text=""
+                android:textColor="#F3E9D2"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/dataLutTitleText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:singleLine="true"
+            android:text="FUJI CLASSIC CHROME"
+            android:textColor="#E09F5A"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/dataLutMetaText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingBottom="10dp"
+            android:text="FUJI &amp; RICOH · 1/59"
+            android:textColor="#B8A99A"
+            android:textSize="12sp" />
+
+        <!-- Exposure Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#1E1813"
+            android:orientation="horizontal"
+            android:padding="10dp">
+
+            <TextView
+                android:id="@+id/dataModeText"
+                android:layout_width="46dp"
+                android:layout_height="wrap_content"
+                android:text="A"
+                android:textColor="#E09F5A"
+                android:textSize="26sp"
+                android:textStyle="bold" />
+
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:padding="4dp">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="SHUTTER" android:textColor="#8E8174" android:textSize="9sp" android:textStyle="bold" />
+                <TextView android:id="@+id/dataShutterText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="--" android:textColor="#F3E9D2" android:textSize="17sp" android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:padding="4dp">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="APERTURE" android:textColor="#8E8174" android:textSize="9sp" android:textStyle="bold" />
+                <TextView android:id="@+id/dataApertureText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="F--" android:textColor="#F3E9D2" android:textSize="17sp" android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/dataIsoBox" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:padding="4dp">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="ISO" android:textColor="#8E8174" android:textSize="9sp" android:textStyle="bold" />
+                <TextView android:id="@+id/dataIsoText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Auto" android:textColor="#F3E9D2" android:textSize="17sp" android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/dataEvBox" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:padding="4dp">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="EXP COMP" android:textColor="#8E8174" android:textSize="9sp" android:textStyle="bold" />
+                <TextView android:id="@+id/dataEvText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="+0.0" android:textColor="#F3E9D2" android:textSize="17sp" android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="vertical" android:padding="4dp">
+                <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="FOCUS" android:textColor="#8E8174" android:textSize="9sp" android:textStyle="bold" />
+                <TextView android:id="@+id/dataFocusText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="AF-S" android:textColor="#E09F5A" android:textSize="17sp" android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Film FX Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="#1E1813"
+            android:orientation="vertical"
+            android:padding="10dp">
+
+            <TextView
+                android:id="@+id/dataGrainText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="GRAIN: Subtle · Medium · Organic · Mono"
+                android:textColor="#F3E9D2"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/dataHaloText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="4dp"
+                android:text="HALATION: Off"
+                android:textColor="#D6C9B8"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <!-- System & Live Status -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:gravity="bottom"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/dataSystemText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="OUTPUT: HW 16MP (RAW+JPG) · EVF: Sim · MODE: Dial"
+                android:textColor="#B8A99A"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/dataStatusText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="4dp"
+                android:text="Ready"
+                android:textColor="#8FBC8F"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingTop="8dp"
+                android:text="Lt:LUT  Rt:ISO  Dn:EV  Up:Disp  OK:EVF  Fn:4M/Hold:A*  Del:AF  Rec:FX  AEL:WiFi  Play:Photos"
+                android:textColor="#8E8174"
+                android:textSize="10sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Menu Style 1: Wide Single-Column Film Stock Menu (494px, centered vertically in 0..538px area) -->
+    <LinearLayout
+        android:id="@+id/lutMenuBox"
+        android:layout_width="494px"
+        android:layout_height="wrap_content"
+        android:layout_alignParentLeft="true"
+        android:layout_centerVertical="true"
+        android:layout_marginLeft="20px"
+        android:background="@drawable/menu_bg_translucent"
+        android:orientation="vertical"
+        android:padding="12px"
+        android:visibility="invisible">
+
+        <TextView
+            android:id="@+id/lutMenuCatText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingBottom="6px"
+            android:singleLine="true"
+            android:text="FILM STOCK  ·  ◀  FUJI &amp; RICOH (1/6)  ▶"
+            android:textColor="#E09F5A"
+            android:textSize="16px"
+            android:textStyle="bold" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1px"
+            android:layout_marginBottom="4px"
+            android:background="#2C241E" />
+
+        <TextView android:id="@+id/lutMenuRow0" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingLeft="6px" android:paddingRight="6px" android:paddingTop="4px" android:paddingBottom="4px" android:singleLine="true" android:textColor="#F3E9D2" android:textSize="16px" />
+        <TextView android:id="@+id/lutMenuRow1" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingLeft="6px" android:paddingRight="6px" android:paddingTop="4px" android:paddingBottom="4px" android:singleLine="true" android:textColor="#F3E9D2" android:textSize="16px" />
+        <TextView android:id="@+id/lutMenuRow2" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingLeft="6px" android:paddingRight="6px" android:paddingTop="4px" android:paddingBottom="4px" android:singleLine="true" android:textColor="#F3E9D2" android:textSize="16px" />
+        <TextView android:id="@+id/lutMenuRow3" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingLeft="6px" android:paddingRight="6px" android:paddingTop="4px" android:paddingBottom="4px" android:singleLine="true" android:textColor="#F3E9D2" android:textSize="16px" />
+        <TextView android:id="@+id/lutMenuRow4" android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingLeft="6px" android:paddingRight="6px" android:paddingTop="4px" android:paddingBottom="4px" android:singleLine="true" android:textColor="#F3E9D2" android:textSize="16px" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1px"
+            android:layout_marginTop="6px"
+            android:layout_marginBottom="6px"
+            android:background="#3E342B" />
+
+        <TextView
+            android:id="@+id/lutInfoTitleText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:singleLine="true"
+            android:text="FUJI CLASSIC CHROME  ·  1/10"
+            android:textColor="#E09F5A"
+            android:textSize="14px"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/lutInfoDescText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="3px"
+            android:maxLines="2"
+            android:text="Authentic Fujifilm X-Trans III &amp; Ricoh GR color profiles."
+            android:textColor="#D6C9B8"
+            android:textSize="14px" />
+
+        <TextView
+            android:id="@+id/lutMenuHintText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="6px"
+            android:singleLine="true"
+            android:text="Lt/Rt: Category · Up/Dn/Dial: Stock · OK: Close"
+            android:textColor="#8E8174"
+            android:textSize="12px" />
+    </LinearLayout>
+
+    <!-- Menu Style 1: Wide Single-Column Film FX Menu (494px, 5 scrollable rows + bottom explainer) -->
+    <LinearLayout
+        android:id="@+id/fxMenuBox"
+        android:layout_width="494px"
+        android:layout_height="wrap_content"
+        android:layout_alignParentLeft="true"
+        android:layout_centerVertical="true"
+        android:layout_marginLeft="20px"
+        android:background="@drawable/menu_bg_translucent"
+        android:orientation="vertical"
+        android:padding="12px"
+        android:visibility="invisible">
+
+        <TextView
+            android:id="@+id/fxMenuTitleText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingBottom="6px"
+            android:singleLine="true"
+            android:text="FILM FX  (1/8)  ▼"
+            android:textColor="#E09F5A"
+            android:textSize="16px"
+            android:textStyle="bold" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1px"
+            android:layout_marginBottom="4px"
+            android:background="#2C241E" />
+
+        <LinearLayout android:id="@+id/fxMenuRow0" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingLeft="6px" android:paddingRight="6px" android:paddingTop="4px" android:paddingBottom="4px">
+            <TextView android:id="@+id/fxRowName0" android:layout_width="0px" android:layout_height="wrap_content" android:layout_weight="1" android:singleLine="true" android:textColor="#F3E9D2" android:textSize="16px" />
+            <TextView android:id="@+id/fxRowVal0" android:layout_width="wrap_content" android:layout_height="wrap_content" android:singleLine="true" android:textColor="#F3E9D2" android:textSize="16px" android:textStyle="bold" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/fxMenuRow1" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingLeft="6px" android:paddingRight="6px" android:paddingTop="4px" android:paddingBottom="4px">
+            <TextView android:id="@+id/fxRowName1" android:layout_width="0px" android:layout_height="wrap_content" android:layout_weight="1" android:singleLine="true" android:textColor="#F3E9D2" android:textSize="16px" />
+            <TextView android:id="@+id/fxRowVal1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:singleLine="true" android:textColor="#F3E9D2" android:textSize="16px" android:textStyle="bold" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/fxMenuRow2" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingLeft="6px" android:paddingRight="6px" android:paddingTop="4px" android:paddingBottom="4px">
+            <TextView android:id="@+id/fxRowName2" android:layout_width="0px" android:layout_height="wrap_content" android:layout_weight="1" android:singleLine="true" android:textColor="#F3E9D2" android:textSize="16px" />
+            <TextView android:id="@+id/fxRowVal2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:singleLine="true" android:textColor="#F3E9D2" android:textSize="16px" android:textStyle="bold" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/fxMenuRow3" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingLeft="6px" android:paddingRight="6px" android:paddingTop="4px" android:paddingBottom="4px">
+            <TextView android:id="@+id/fxRowName3" android:layout_width="0px" android:layout_height="wrap_content" android:layout_weight="1" android:singleLine="true" android:textColor="#F3E9D2" android:textSize="16px" />
+            <TextView android:id="@+id/fxRowVal3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:singleLine="true" android:textColor="#F3E9D2" android:textSize="16px" android:textStyle="bold" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/fxMenuRow4" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:paddingLeft="6px" android:paddingRight="6px" android:paddingTop="4px" android:paddingBottom="4px">
+            <TextView android:id="@+id/fxRowName4" android:layout_width="0px" android:layout_height="wrap_content" android:layout_weight="1" android:singleLine="true" android:textColor="#F3E9D2" android:textSize="16px" />
+            <TextView android:id="@+id/fxRowVal4" android:layout_width="wrap_content" android:layout_height="wrap_content" android:singleLine="true" android:textColor="#F3E9D2" android:textSize="16px" android:textStyle="bold" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1px"
+            android:layout_marginTop="6px"
+            android:layout_marginBottom="6px"
+            android:background="#3E342B" />
+
+        <TextView
+            android:id="@+id/fxInfoTitleText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:singleLine="true"
+            android:text="GRAIN STRENGTH  ·  Subtle"
+            android:textColor="#E09F5A"
+            android:textSize="14px"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/fxDescText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="3px"
+            android:maxLines="3"
+            android:text="Amount of film grain added across midtones."
+            android:textColor="#D6C9B8"
+            android:textSize="14px" />
+
+        <TextView
+            android:id="@+id/fxMenuHintText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="6px"
+            android:singleLine="true"
+            android:text="Up/Dn: Setting · Lt/Rt/Dial: Value · OK/Rec: Close"
+            android:textColor="#8E8174"
+            android:textSize="12px" />
+    </LinearLayout>
+</RelativeLayout>

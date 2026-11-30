@@ -1,0 +1,8 @@
+build/
+tools/__pycache__/
+*.apk
+*.class
+*.dex
+*.o
+*.pyc
+.DS_Store
