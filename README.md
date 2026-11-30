@@ -32,6 +32,30 @@ It grades 16MP RAW+JPG and 4MP Fast JPG captures directly inside Sony's zero-cop
 
 ---
 
+## Sample Photos (Straight Out of Camera) & Wi-Fi Web UI
+
+All photos below were graded **directly in-camera on the Sony NEX-6** with zero external post-processing (resized for web display):
+
+| | | |
+| :---: | :---: | :---: |
+| ![SOOC Sample 1](docs/examples/sooc_4090.jpg) | ![SOOC Sample 2](docs/examples/sooc_4156.jpg) | ![SOOC Sample 3](docs/examples/sooc_4198.jpg) |
+
+### Early Pre-Release Test Shots
+
+> **Note:** The three photos below (`prerelease_3933`, `prerelease_4054`, `prerelease_4064`) were taken during early pre-release testing. The slight grain streakiness visible in them has since been **fixed** in v1.0.0 using a directionless 2D multi-scale grain generator.
+
+| | | |
+| :---: | :---: | :---: |
+| ![Pre-release Sample 1](docs/examples/prerelease_3933.jpg) | ![Pre-release Sample 2](docs/examples/prerelease_4054.jpg) | ![Pre-release Sample 3](docs/examples/prerelease_4064.jpg) |
+
+### Built-in Wi-Fi Web Gallery
+
+Connect your phone via the on-camera QR codes to browse and download JPEGs directly from the NEX-6:
+
+<img src="docs/examples/wifi_web_ui.png" alt="Zrno6 Wi-Fi Web Gallery" width="260">
+
+---
+
 ## Camera Controls
 
 ### Shooting Screen (`MainActivity`)
