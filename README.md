@@ -1,6 +1,6 @@
 # Zrno6
 
-**Zrno6** (*"zrno"* = grain) is an open-source in-camera **3D LUT film simulation, organic film grain, and halation** app for the **Sony NEX-6** (PlayMemories Camera App / Android 2.3.7, ARMv6).
+**Zrno6** (*"zrno"* = grain) is an open-source in-camera **3D LUT film simulation, organic film grain, and halation** app for the **Sony NEX-6** (PlayMemories Camera App / Android 2.3.7, ARMv6). On-camera processing takes roughly **~10s per full-res 16MP image** or **~5s per 4MP image**.
 
 - **[Installation Guide (docs/INSTALL.md)](docs/INSTALL.md)** — How to install `zrno6.apk` from **Releases** onto your NEX-6 and add custom `.cube` LUTs.
 - **[Look Settings Manual (docs/LOOK_MANUAL.md)](docs/LOOK_MANUAL.md)** — Visual reference for all 8 Film FX parameters (Grain + Halation) and all 31 bundled LUTs.
