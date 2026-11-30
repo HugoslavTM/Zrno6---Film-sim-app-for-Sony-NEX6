@@ -29,6 +29,7 @@ Nex6FilmSim/
 ├── THIRD_PARTY_LICENSES.md      # Open-source licenses, attributions, and trademark notice
 ├── ARCHITECTURE.md              # This file
 ├── assets/
+│   ├── MAP6.BIN                 # 1680-byte PictureEffectPlus memory map fallback for CameraSequence
 │   └── luts/*.BLT               # 31 binary 25^3 BLT1 LUTs (93,822 bytes each)
 ├── jni/
 │   ├── build_native.sh          # Builds static ARMv6 libjpeg.a + lib/armeabi/liblutproc.so
@@ -84,7 +85,7 @@ Nex6FilmSim/
 1. **Initialization (`HwCapturePipeline.open`):**
    - Calls `NativeLut.checkHwPipeline()` to verify Sony's native shared-memory symbols can be resolved via `dlopen`.
    - Forces `drive-mode=single`, `storage-fmt=jpeg`, best JPEG quality, and `IMAGE_SIZE_L` (`HW16`) or `IMAGE_SIZE_S` (`HW4`) — saving originals to restore on `release()`.
-   - Opens `CameraSequence` with on-device firmware `PictureEffectPlus*.so` memmap (or optional user-supplied `/mnt/sdcard/MAP6.BIN`).
+   - Opens `CameraSequence` with firmware `PictureEffectPlus*.so` memmap (or extracted `MAP6.BIN` fallback).
 2. **Capture (`MainActivity.shootWithLut`):**
    - Temporarily sets EVF to Neutral (`applyNeutralBaseline`) right before `cameraEx.burstableTakePicture()` so the sensor/develop pipeline starts from neutral.
    - Inside `CameraSequence.ShutterSequenceCallback.onShutterSequence`:

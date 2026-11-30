@@ -7,6 +7,8 @@ import com.sony.scalar.hardware.CameraEx;
 import com.sony.scalar.hardware.CameraSequence;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -66,6 +68,9 @@ public class HwCapturePipeline {
                 if (sdMap.isFile() && sdMap.length() > 0) {
                     mapPath = "/android" + sdMap.getAbsolutePath();
                 }
+            }
+            if (mapPath == null) {
+                mapPath = extractBundledMap(ctx);
             }
             if (mapPath != null) {
                 sCachedMemMapPath = mapPath;
@@ -275,6 +280,28 @@ public class HwCapturePipeline {
         origImageSize = null;
         origJpegQuality = null;
         ownerCameraEx = null;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static String extractBundledMap(Context ctx) {
+        try {
+            File outFile = new File(ctx.getFilesDir(), "MAP6.BIN");
+            if (!outFile.exists() || outFile.length() != 1680) {
+                InputStream is = ctx.getAssets().open("MAP6.BIN");
+                FileOutputStream os = ctx.openFileOutput("MAP6.BIN", Context.MODE_WORLD_READABLE);
+                byte[] buf = new byte[2048];
+                int r;
+                while ((r = is.read(buf)) > 0) {
+                    os.write(buf, 0, r);
+                }
+                os.flush();
+                os.close();
+                is.close();
+            }
+            return "/android" + outFile.getAbsolutePath();
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private static String findFirmwareMemoryMap() {
