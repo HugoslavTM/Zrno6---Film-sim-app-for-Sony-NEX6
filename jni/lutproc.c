@@ -819,6 +819,25 @@ static void box_blur_1d_v(const uint8_t *src, uint8_t *dst, int gw, int gh, int 
     free(colSum);
 }
 
+static const uint8_t kHaloPostLut[256] = {
+      0,   5,   8,  10,  13,  15,  17,  19,  21,  23,  25,  27,  28,  30,  32,  33,
+     35,  36,  38,  39,  41,  42,  44,  45,  47,  48,  49,  51,  52,  53,  55,  56,
+     57,  59,  60,  61,  62,  64,  65,  66,  67,  68,  70,  71,  72,  73,  74,  75,
+     77,  78,  79,  80,  81,  82,  83,  85,  86,  87,  88,  89,  90,  91,  92,  93,
+     94,  95,  96,  97,  98,  99, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110,
+    111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 120, 121, 122, 123, 124, 125,
+    126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 136, 137, 138, 139, 140,
+    141, 142, 143, 144, 145, 146, 146, 147, 148, 149, 150, 151, 152, 153, 153, 154,
+    155, 156, 157, 158, 159, 160, 160, 161, 162, 163, 164, 165, 166, 166, 167, 168,
+    169, 170, 171, 172, 172, 173, 174, 175, 176, 177, 177, 178, 179, 180, 181, 181,
+    182, 183, 184, 185, 186, 186, 187, 188, 189, 190, 190, 191, 192, 193, 194, 194,
+    195, 196, 197, 198, 198, 199, 200, 201, 202, 202, 203, 204, 205, 206, 206, 207,
+    208, 209, 209, 210, 211, 212, 213, 213, 214, 215, 216, 216, 217, 218, 219, 219,
+    220, 221, 222, 222, 223, 224, 225, 226, 226, 227, 228, 229, 229, 230, 231, 232,
+    232, 233, 234, 235, 235, 236, 237, 237, 238, 239, 240, 240, 241, 242, 243, 243,
+    244, 245, 246, 246, 247, 248, 248, 249, 250, 251, 251, 252, 253, 254, 254, 255
+};
+
 static uint8_t *build_halation_map(
     const uint8_t *imgBase, unsigned w, unsigned h, size_t stride,
     int radiusLevel, int threshLevel, int areaLimitLevel,
@@ -842,9 +861,9 @@ static uint8_t *build_halation_map(
         return NULL;
     }
 
-    /* Smooth soft-knee nonlinear curve (~t^2.55) so weak lights glow gently
-       while intense highlights bloom strongly. */
-    static const int kKnee[5] = { 148, 172, 196, 216, 232 };
+    /* Smooth soft-knee nonlinear curve (~t^2.35) so intensity maps smoothly
+       without patchy on/off cutoffs along light sources. */
+    static const int kKnee[5] = { 148, 172, 192, 214, 232 };
     int idxTh = (threshLevel < 0) ? 0 : (threshLevel > 4 ? 4 : threshLevel);
     const int knee = kKnee[idxTh];
     int denom = 255 - knee;
@@ -858,7 +877,7 @@ static uint8_t *build_halation_map(
             if (t > 255) t = 255;
             int t2 = (t * t + 128) >> 8;
             int t3 = (t2 * t + 128) >> 8;
-            int ex = (t2 * 3 + t3 * 5 + 4) >> 3;
+            int ex = (t2 * 5 + t3 * 3 + 4) >> 3;
             exLut[y] = (uint8_t)(ex > 255 ? 255 : ex);
         }
     }
@@ -900,63 +919,18 @@ static uint8_t *build_halation_map(
     }
 
     int idxRad = (radiusLevel < 0) ? 0 : (radiusLevel > 5 ? 5 : radiusLevel);
-    static const int kCore16[6] = { 1, 2, 3, 5, 7, 10 };
-    static const int kCore4[6]  = { 1, 1, 2, 3, 4,  5 };
-    int rCore = (w >= 3200u) ? kCore16[idxRad] : kCore4[idxRad];
-    for (int pass = 0; pass < 2; pass++) {
-        box_blur_1d_h(grid, tmp, gw, gh, rCore);
-        box_blur_1d_v(tmp, grid, gw, gh, rCore);
+    static const int kRad16[6] = { 2, 4, 8, 14, 22, 32 };
+    static const int kRad4[6]  = { 1, 2, 4,  7, 11, 16 };
+    int r = (w >= 3200u) ? kRad16[idxRad] : kRad4[idxRad];
+    for (int pass = 0; pass < 3; pass++) {
+        box_blur_1d_h(grid, tmp, gw, gh, r);
+        box_blur_1d_v(tmp, grid, gw, gh, r);
     }
     free(tmp);
 
-    /* Dual-scale outer bloom on 1/8 grid, blended back into 1/4 core */
-    int gw2 = (gw + 1) >> 1;
-    int gh2 = (gh + 1) >> 1;
-    size_t wideBytes = (size_t)gw2 * (size_t)gh2;
-    uint8_t *wideGrid = (uint8_t *)malloc(wideBytes);
-    uint8_t *wideTmp = (uint8_t *)malloc(wideBytes);
-    if (wideGrid && wideTmp) {
-        for (int wy = 0; wy < gh2; wy++) {
-            int sy0 = wy << 1;
-            int sy1 = (sy0 + 1 < gh) ? (sy0 + 1) : sy0;
-            const uint8_t *sr0 = grid + (size_t)sy0 * (size_t)gw;
-            const uint8_t *sr1 = grid + (size_t)sy1 * (size_t)gw;
-            uint8_t *wr = wideGrid + (size_t)wy * (size_t)gw2;
-            for (int wx = 0; wx < gw2; wx++) {
-                int sx0 = wx << 1;
-                int sx1 = (sx0 + 1 < gw) ? (sx0 + 1) : sx0;
-                wr[wx] = (uint8_t)(((int)sr0[sx0] + (int)sr0[sx1] + (int)sr1[sx0] + (int)sr1[sx1] + 2) >> 2);
-            }
-        }
-        static const int kWide16[6] = { 2, 4, 7, 11, 16, 22 };
-        static const int kWide4[6]  = { 1, 2, 4,  6,  8, 11 };
-        int rWide = (w >= 3200u) ? kWide16[idxRad] : kWide4[idxRad];
-        for (int pass = 0; pass < 3; pass++) {
-            box_blur_1d_h(wideGrid, wideTmp, gw2, gh2, rWide);
-            box_blur_1d_v(wideTmp, wideGrid, gw2, gh2, rWide);
-        }
-        for (int gy = 0; gy < gh; gy++) {
-            int wy0 = gy >> 1;
-            int wy1 = (wy0 + 1 < gh2) ? (wy0 + 1) : wy0;
-            int fy = gy & 1;
-            int ify = 2 - fy;
-            const uint8_t *wr0 = wideGrid + (size_t)wy0 * (size_t)gw2;
-            const uint8_t *wr1 = wideGrid + (size_t)wy1 * (size_t)gw2;
-            uint8_t *grow = grid + (size_t)gy * (size_t)gw;
-            for (int gx = 0; gx < gw; gx++) {
-                int wx0 = gx >> 1;
-                int wx1 = (wx0 + 1 < gw2) ? (wx0 + 1) : wx0;
-                int fx = gx & 1;
-                int ifx = 2 - fx;
-                int wVal = ((int)wr0[wx0] * ifx * ify + (int)wr0[wx1] * fx * ify
-                          + (int)wr1[wx0] * ifx * fy  + (int)wr1[wx1] * fx * fy + 2) >> 2;
-                int v = ((int)grow[gx] * 170 + wVal * 150) >> 8;
-                grow[gx] = (uint8_t)(v > 255 ? 255 : v);
-            }
-        }
+    for (size_t i = 0; i < gridBytes; i++) {
+        grid[i] = kHaloPostLut[grid[i]];
     }
-    free(wideTmp);
-    free(wideGrid);
 
     uint8_t *rowNZ = (uint8_t *)calloc((size_t)gh, 1);
     if (rowNZ) {
@@ -1257,16 +1231,17 @@ static void apply_halation_row(
             int nv = (int)((px >> 16) & 0xFFu);
             int ny1 = (int)(px >> 24);
 
-            int g = (hVal * haloGain) >> 8;
-            int warm = (g > 128) ? 128 : g;
+            int intDamp = (hVal < 170) ? 256 : (256 - ((hVal - 170) * 96) / 85);
+            if (intDamp < 160) intDamp = 160;
+            int g = (((hVal * haloGain) >> 8) * intDamp) >> 8;
             int ym = (ny0 + ny1) >> 1;
-            int edgeFade = (ym < 220) ? 256 : ((255 - ym) * 7);
-            int dY = (g * (64 + (warm >> 2))) >> 8;
+            int edgeFade = (ym < 185) ? 256 : ((ym < 250) ? ((250 - ym) * 4) : 0);
+            int dY = (g * 3) >> 3;
             ny0 = clamp_u8(ny0 + dY);
             ny1 = clamp_u8(ny1 + dY);
             int cg = (g * edgeFade) >> 8;
-            nu = clamp_u8(nu - ((cg * (32 + (warm >> 2))) >> 8));
-            nv = clamp_u8(nv + ((cg * (128 + (warm >> 2))) >> 8));
+            nu = clamp_u8(nu - ((cg * 3) >> 3));
+            nv = clamp_u8(nv + ((cg * 9) >> 4));
 
             lp[col] = (uint32_t)nu | ((uint32_t)ny0 << 8) | ((uint32_t)nv << 16) | ((uint32_t)ny1 << 24);
         }
@@ -2056,7 +2031,7 @@ Java_com_nex6_filmsim_NativeLut_gradeOptimizedImage(
         haloGrid = build_halation_map(imgBase, w, h, stride, halationRadius, halationThreshold,
                                       halationAreaLimit, &haloGw, &haloGh, &haloRowNonZero);
         if (haloGrid) {
-            static const int kHaloGain[6] = { 0, 40, 80, 130, 190, 255 };
+            static const int kHaloGain[6] = { 0, 50, 100, 145, 195, 255 };
             haloGain = kHaloGain[halationStrength];
         }
     }

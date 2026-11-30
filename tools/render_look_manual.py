@@ -177,14 +177,14 @@ def apply_halation_rgb(rgb, strength, radius_idx, thresh_idx, area_limit_idx=0, 
     h, w, _ = rgb.shape
     y, u, v = rgb_to_yuv_bt601(rgb)
 
-    knee = [148, 172, 196, 216, 232][min(4, max(0, thresh_idx))]
+    knee = [148, 172, 192, 214, 232][min(4, max(0, thresh_idx))]
     denom = max(1, 255 - knee)
     ex_lut = np.zeros(256, dtype=np.int32)
     for yv in range(knee + 1, 256):
         t = min(255, ((yv - knee) * 255) // denom)
         t2 = (t * t + 128) >> 8
         t3 = (t2 * t + 128) >> 8
-        ex_lut[yv] = min(255, (t2 * 3 + t3 * 5 + 4) >> 3)
+        ex_lut[yv] = min(255, (t2 * 5 + t3 * 3 + 4) >> 3)
 
     gh = max(2, (h + grid_step - 1) // grid_step)
     gw = max(2, (w + grid_step - 1) // grid_step)
@@ -208,44 +208,13 @@ def apply_halation_rgb(rgb, strength, radius_idx, thresh_idx, area_limit_idx=0, 
     if area_limit_idx > 0 and bright_cells * area_denoms[min(6, area_limit_idx)] > gw * gh:
         return rgb.copy()
 
-    r_idx = min(5, max(0, radius_idx))
-    r_core = [1, 2, 3, 5, 7, 10][r_idx]
-    for _ in range(2):
-        grid = box_blur_1d(grid, r_core, axis=1)
-        grid = box_blur_1d(grid, r_core, axis=0)
-
-    # Dual-scale outer bloom on 1/2-grid (1/8 full res) blended back into core
-    gw2 = (gw + 1) >> 1
-    gh2 = (gh + 1) >> 1
-    wide = np.zeros((gh2, gw2), dtype=np.int32)
-    for wy in range(gh2):
-        sy0 = wy * 2
-        sy1 = min(gh - 1, sy0 + 1)
-        for wx in range(gw2):
-            sx0 = wx * 2
-            sx1 = min(gw - 1, sx0 + 1)
-            wide[wy, wx] = (int(grid[sy0, sx0]) + int(grid[sy0, sx1]) + int(grid[sy1, sx0]) + int(grid[sy1, sx1]) + 2) >> 2
-
-    r_wide = [2, 4, 7, 11, 16, 22][r_idx]
+    r = [2, 4, 8, 14, 22, 32][min(5, max(0, radius_idx))]
     for _ in range(3):
-        wide = box_blur_1d(wide, r_wide, axis=1)
-        wide = box_blur_1d(wide, r_wide, axis=0)
+        grid = box_blur_1d(grid, r, axis=1)
+        grid = box_blur_1d(grid, r, axis=0)
 
-    wy_c = np.clip(np.arange(gh, dtype=np.float32) * 0.5, 0, gh2 - 1)
-    wx_c = np.clip(np.arange(gw, dtype=np.float32) * 0.5, 0, gw2 - 1)
-    wy0 = np.clip(np.floor(wy_c).astype(np.int32), 0, max(0, gh2 - 2))
-    wx0 = np.clip(np.floor(wx_c).astype(np.int32), 0, max(0, gw2 - 2))
-    wy1 = np.minimum(gh2 - 1, wy0 + 1)
-    wx1 = np.minimum(gw2 - 1, wx0 + 1)
-    wfy = (wy_c - wy0)[:, None]
-    wfx = (wx_c - wx0)[None, :]
-    w_up = (
-        wide[wy0[:, None], wx0[None, :]] * (1 - wfy) * (1 - wfx)
-        + wide[wy0[:, None], wx1[None, :]] * (1 - wfy) * wfx
-        + wide[wy1[:, None], wx0[None, :]] * wfy * (1 - wfx)
-        + wide[wy1[:, None], wx1[None, :]] * wfy * wfx
-    ).astype(np.int32)
-    grid = np.minimum(255, (grid * 170 + w_up * 150) >> 8)
+    post_lut = np.array([min(255, int(round(255.0 * ((i / 255.0) ** 0.72)))) for i in range(256)], dtype=np.int32)
+    grid = post_lut[np.clip(grid, 0, 255)]
 
     # Upsample grid bilinearly to image size
     gy_c = np.clip(np.arange(h, dtype=np.float32) / grid_step, 0, gh - 1)
@@ -261,15 +230,15 @@ def apply_halation_rgb(rgb, strength, radius_idx, thresh_idx, area_limit_idx=0, 
         + grid[y0[:, None] + 1, x0[None, :] + 1] * fy * fx
     ).astype(np.int32)
 
-    halo_gain = [0, 40, 80, 130, 190, 255][min(5, max(0, strength))]
-    g = (g_full * halo_gain) >> 8
-    warm = np.minimum(128, g)
-    edge_fade = np.where(y < 220, 256, (255 - y) * 7)
-    dY = (g * (64 + (warm >> 2))) >> 8
+    halo_gain = [0, 50, 100, 145, 195, 255][min(5, max(0, strength))]
+    int_damp = np.where(g_full < 170, 256, np.maximum(160, 256 - ((g_full - 170) * 96) // 85))
+    g = (((g_full * halo_gain) >> 8) * int_damp) >> 8
+    edge_fade = np.where(y < 185, 256, np.maximum(0, (250 - y) * 4))
+    dY = (g * 3) >> 3
     cg = (g * edge_fade) >> 8
     y = clamp_u8(y + dY)
-    u = clamp_u8(u - ((cg * (32 + (warm >> 2))) >> 8))
-    v = clamp_u8(v + ((cg * (128 + (warm >> 2))) >> 8))
+    u = clamp_u8(u - ((cg * 3) >> 3))
+    v = clamp_u8(v + ((cg * 9) >> 4))
     return yuv_to_rgb_bt601(y, u, v)
 
 

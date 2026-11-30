@@ -62,18 +62,18 @@ Controls color dye-cloud variation (smoothed over square `2×2` chroma blocks wi
 
 ## 2. Halation (FX `5/8` – `8/8`)
 
-Simulates light bouncing off the film base back through the red-sensitive emulsion layer (like **CineStill 800T**). It builds a `1/4`-resolution highlight map with a **smooth soft-knee nonlinear curve** (`~t^2.55`) and a **dual-scale PSF** (tight warm-orange core at `1/4` + wide deep-crimson outer bloom at `1/8`), so intense light sources bloom wide and bright while weaker highlights fade out smoothly to zero.
+Simulates light bouncing off the film base back through the red-sensitive emulsion layer (like **CineStill 800T**). It builds a `1/4`-resolution highlight map with a **smooth soft-knee nonlinear curve** (`~t^2.35`), runs a 3-pass separable box blur, applies a gentle small-source lift (`t^0.72`) with bright-interior dampening, and adds a warm red-orange glow around bright light sources.
 
 ### `5/8` Halation Strength (`Off` *(default)* · `Subtle` · `Medium` · `Strong` · `Heavy` · `Extreme`)
 
-Controls glow intensity (`0`, `40`, `80`, `130`, `190`, `255` gain):
+Controls glow intensity (`0`, `50`, `100`, `145`, `195`, `255` gain):
 
 ![Halation Strength](visuals/05_halation_strength.png)
 
 ### `6/8` Halo Radius & `7/8` Halo Threshold
 
-- **Halo Radius (`Micro` · `Tight` · `Medium` *(default)* · `Wide` · `X-Wide` · `Huge`):** Controls both the tight core (`1–10` on `1/4`) and wide outer bloom (`2–22` on `1/8`). `Micro`/`Tight` hug neon tubes cleanly; `X-Wide`/`Huge` create dramatic atmospheric bloom.
-- **Halo Threshold (`Very Low` · `Low` · `Medium` *(default)* · `High` · `Specular`):** Sets the smooth soft-knee onset (`Y > 148 / 172 / 196 / 216 / 232`) — intensity ramps up smoothly rather than cutting on abruptly.
+- **Halo Radius (`Micro` · `Tight` · `Medium` *(default)* · `Wide` · `X-Wide` · `Huge`):** Controls spread distance (`r = 2 / 4 / 8 / 14 / 22 / 32` on the `1/4` grid). `Micro`/`Tight` hug neon tubes cleanly; `X-Wide`/`Huge` create dramatic atmospheric bloom.
+- **Halo Threshold (`Very Low` · `Low` · `Medium` *(default)* · `High` · `Specular`):** Sets the smooth soft-knee onset (`Y > 148 / 172 / 192 / 214 / 232`) — intensity ramps up smoothly rather than cutting on abruptly.
   - **`Very Low` (`Y > 185`) / `Low` (`Y > 205`):** Glows on bright signs, sunlit concrete, and bright skies.
   - **`Medium` (`Y > 224`, default):** Glows on bright windows, lamps, and specular highlights.
   - **`High` (`Y > 238`) / `Specular` (`Y > 248`):** Only triggers on clipped bulbs, sun orbs, and direct reflections.
