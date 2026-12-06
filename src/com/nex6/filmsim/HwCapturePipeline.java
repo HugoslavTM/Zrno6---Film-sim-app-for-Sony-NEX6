@@ -18,6 +18,7 @@ import java.util.concurrent.Executors;
 public class HwCapturePipeline {
     public interface Callback {
         LutLoader.LoadedLut getActiveLut();
+        String getActiveLutTitle();
         int getFxFlags();
         void onHwRawDeveloped();
         void onHwStatus(String hudMsg, String logMsg);
@@ -376,8 +377,16 @@ public class HwCapturePipeline {
 
             cb.onHwStatus("Saving...", null);
             long tStore = System.currentTimeMillis();
+            File prevJpg = ExifTagger.findNewestDcimJpeg();
             seq.storeImage(img, true);
             long storeMs = System.currentTimeMillis() - tStore;
+            File savedJpg = ExifTagger.findNewestDcimJpeg();
+            if (savedJpg != null && (prevJpg == null || !savedJpg.getAbsolutePath().equals(prevJpg.getAbsolutePath()))) {
+                String lutTitle = cb.getActiveLutTitle();
+                String desc = (lutTitle != null && lutTitle.length() > 0) ? ("Zrno6 - " + lutTitle) : "Zrno6";
+                String comment = (lutTitle != null && lutTitle.length() > 0) ? ("Zrno6 | " + lutTitle) : "Zrno6";
+                ExifTagger.patchInPlace(savedJpg, desc, "Zrno6 NEX-6", comment);
+            }
 
             double mp = (activeTargetMp == 4) ? 4.0 : ((outW * (double) outH) / 1000000.0);
             String msg = String.format(Locale.US,

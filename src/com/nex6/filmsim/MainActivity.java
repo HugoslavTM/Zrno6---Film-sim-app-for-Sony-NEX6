@@ -21,13 +21,18 @@ import com.sony.scalar.sysutil.ScalarInput;
 
 import java.io.BufferedWriter;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Properties;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -54,9 +59,13 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
     private static final String[] HALO_AREA_LIMIT_NAMES = new String[]{
             "Off (Always)", "1/2 (50%)", "1/3 (33%)", "1/5 (20%)", "1/8 (12%)", "1/12 (8%)", "1/20 (5%)"
     };
+    private static final String[] LUT_SPEED_NAMES = new String[]{
+            "Exact (8-bit)", "Fast (7-bit)"
+    };
     private static final String[] FX_PARAM_LABELS = new String[]{
             "Grain Strength", "Grain Size", "Grain Texture", "Grain Color",
-            "Halation", "Halo Radius", "Halo Threshold", "Halo Area Limit"
+            "Halation", "Halo Radius", "Halo Threshold", "Halo Area Limit",
+            "LUT Speed"
     };
     private static final String[] FX_PARAM_DESCS = new String[]{
             "Amount of film grain added across midtones (fades in deep shadows and highlights).",
@@ -66,9 +75,10 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
             "Red-orange glow around bright lights (CineStill-style anti-halation).",
             "Spread distance of the red-orange halation glow.",
             "Minimum brightness required for a light source to trigger halation.",
-            "Suppresses halation completely if more than 1/X of the frame is bright (blocks daytime skies)."
+            "Suppresses halation completely if more than 1/X of the frame is bright (blocks daytime skies).",
+            "Fast (7-bit) speeds up LUT grading ~25-40% with negligible chroma rounding; Exact (8-bit) uses full precision."
     };
-    private static final int FX_PARAM_COUNT = 8;
+    private static final int FX_PARAM_COUNT = 9;
     private static final int FX_MENU_ROWS = 5;
 
     private static final int COL_AMBER = 0xFFE09F5A;
@@ -87,6 +97,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
     private static final long SAVE_DEBOUNCE_MS = 1000L;
     private static final long MODE_DIAL_DEBOUNCE_MS = 180L;
     private static final long FN_LONG_PRESS_MS = 600L;
+    private static final long STATUS_CLEAR_MS = 2500L;
     private static final long SHUTTER_WATCHDOG_MS = 3000L;
     private static final long PICKER_TIMEOUT_MS = 2800L;
     private static final long FX_PICKER_TIMEOUT_MS = 15000L;
@@ -120,10 +131,11 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
     private int grainSize = 2; // 0=Micro, 1=Fine, 2=Medium, 3=Coarse, 4=Chunky
     private int grainTexture = 1; // 0=Crisp, 1=Organic, 2=Soft
     private int grainColor = 0; // 0=Mono, 1=Subtle, 2=Film, 3=Vivid
-    private int halationLevel = 0; // 0=Off, 1=Subtle, 2=Medium, 3=Strong, 4=Heavy, 5=Extreme
+    private int halationLevel = 1; // 0=Off, 1=Subtle, 2=Medium, 3=Strong, 4=Heavy, 5=Extreme
     private int halationRadius = 2; // 0=Micro, 1=Tight, 2=Medium, 3=Wide, 4=X-Wide, 5=Huge
     private int halationThresh = 2; // 0=Very Low, 1=Low, 2=Medium, 3=High, 4=Specular
-    private int halationAreaLimit = 0; // 0=Off (Always), 1=1/2, 2=1/3, 3=1/5, 4=1/8, 5=1/12, 6=1/20
+    private int halationAreaLimit = 2; // 0=Off (Always), 1=1/2, 2=1/3, 3=1/5, 4=1/8, 5=1/12, 6=1/20
+    private boolean fastUvCache = true;
     private int fxParamIdx = 0;
     private String savedLutTitle = null;
     private boolean evfSimEnabled = true;
@@ -131,6 +143,39 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
     private boolean forceAperturePriority = false;
     private boolean fnKeyDown = false;
     private boolean fnLongPressFired = false;
+
+    private static final String CAT_LOVED = "LOVED LOOKS";
+    private List<LovedLooksStore.LovedLook> lovedLooks = new ArrayList<LovedLooksStore.LovedLook>();
+    private boolean inLovedCategory = false;
+    private int lovedCursor = 0;
+    private int pendingDeleteLovedIdx = -1;
+    private long pendingDeleteExpiresMs = 0L;
+
+    private boolean launchingChild = false;
+    private static boolean crashHandlerInstalled = false;
+
+    private static void installCrashHandler() {
+        if (crashHandlerInstalled) return;
+        crashHandlerInstalled = true;
+        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+            @Override
+            public void uncaughtException(Thread t, Throwable e) {
+                try {
+                    StringWriter sw = new StringWriter();
+                    e.printStackTrace(new PrintWriter(sw));
+                    File f = new File(CameraMediaStore.getFilmSimDir(), "LOG.TXT");
+                    BufferedWriter w = new BufferedWriter(new FileWriter(f, true));
+                    w.write("CRASH[" + t.getName() + "]: " + sw.toString());
+                    w.newLine();
+                    w.close();
+                } catch (Throwable ignored) {}
+                if (prev != null) {
+                    prev.uncaughtException(t, e);
+                }
+            }
+        });
+    }
 
     private int packFxFlags() {
         return (grainLevel & 7)
@@ -140,30 +185,85 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
                 | ((halationLevel & 7) << 10)
                 | ((halationRadius & 7) << 13)
                 | ((halationThresh & 7) << 16)
-                | ((halationAreaLimit & 7) << 19);
+                | ((halationAreaLimit & 7) << 19)
+                | (fastUvCache ? (1 << 23) : 0);
+    }
+
+    private static int parsePropInt(Properties p, String k, int defVal) {
+        String v = p.getProperty(k);
+        if (v == null) return defVal;
+        try { return Integer.parseInt(v.trim()); } catch (Throwable ignored) { return defVal; }
+    }
+
+    private static long parsePropLong(Properties p, String k, long defVal) {
+        String v = p.getProperty(k);
+        if (v == null) return defVal;
+        try { return Long.parseLong(v.trim()); } catch (Throwable ignored) { return defVal; }
+    }
+
+    private static boolean parsePropBool(Properties p, String k, boolean defVal) {
+        String v = p.getProperty(k);
+        if (v == null) return defVal;
+        return "true".equalsIgnoreCase(v.trim());
+    }
+
+    private Properties loadSdProps() {
+        FileInputStream fis = null;
+        try {
+            File f = new File(CameraMediaStore.getFilmSimDir(), "PREFS.CFG");
+            if (!f.exists()) return null;
+            Properties p = new Properties();
+            fis = new FileInputStream(f);
+            p.load(fis);
+            return p;
+        } catch (Throwable t) {
+            logLine("PrefsLoad: sd err=" + t);
+            return null;
+        } finally {
+            if (fis != null) {
+                try { fis.close(); } catch (Throwable ignored) {}
+            }
+        }
     }
 
     private void loadSavedSettings() {
+        String src = "def";
+        SharedPreferences sp = null;
+        boolean spHasGrain = false;
+        long spSavedAt = 0L;
         try {
-            SharedPreferences sp = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            sp = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            spHasGrain = sp.contains("grain_level");
+            spSavedAt = sp.getLong("saved_at", 0L);
+        } catch (Throwable t) {
+            logLine("PrefsLoad: sp err=" + t);
+            sp = null;
+        }
+
+        Properties sd = loadSdProps();
+        boolean sdHasGrain = (sd != null && sd.getProperty("grain_level") != null);
+        long sdSavedAt = (sd != null) ? parsePropLong(sd, "saved_at", 0L) : 0L;
+
+        if (sp != null && spHasGrain && (!sdHasGrain || spSavedAt >= sdSavedAt)) {
+            src = "sp";
             savedLutTitle = sp.getString("lut_title", null);
             int savedMode = sp.getInt("output_mode", 0);
             outputMode = (savedMode == 1) ? 1 : 0;
             evfSimEnabled = sp.getBoolean("evf_sim", true);
             forceAperturePriority = sp.getBoolean("force_ap_mode", false);
             displayMode = clampIdx(sp.getInt("display_mode", DISP_FULL), 4);
+            fastUvCache = sp.getBoolean("fast_uv_cache", true);
 
             boolean v2 = sp.getBoolean("fx_v2_migrated", false);
             int gLvl = sp.getInt("grain_level", 2);
             int gSz = sp.getInt("grain_size", 2);
             int gTex = sp.getInt("grain_tex", 1);
             int gCol = sp.getInt("grain_color", 0);
-            int hLvl = sp.getInt("halo_level", 0);
+            int hLvl = sp.getInt("halo_level", 1);
             int hRad = sp.getInt("halo_radius", 2);
             int hThr = sp.getInt("halo_thresh", 2);
-            int hArea = sp.getInt("halo_area_limit", 0);
-            if (!v2 && sp.contains("grain_level")) {
-                // Map old coarse 0..3 / 0..2 indices onto equivalent v2 positions
+            int hArea = sp.getInt("halo_area_limit", 2);
+            if (!v2) {
                 final int[] mapGLvl = new int[]{0, 2, 3, 4};
                 final int[] mapGSz = new int[]{1, 2, 3};
                 final int[] mapHRad = new int[]{1, 2, 3};
@@ -181,10 +281,34 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
             halationRadius = clampIdx(hRad, HALO_RADIUS_NAMES.length);
             halationThresh = clampIdx(hThr, HALO_THRESH_NAMES.length);
             halationAreaLimit = clampIdx(hArea, HALO_AREA_LIMIT_NAMES.length);
-        } catch (Throwable ignored) {}
+        } else if (sdHasGrain) {
+            src = "sd";
+            savedLutTitle = sd.getProperty("lut_title", null);
+            int savedMode = parsePropInt(sd, "output_mode", 0);
+            outputMode = (savedMode == 1) ? 1 : 0;
+            evfSimEnabled = parsePropBool(sd, "evf_sim", true);
+            forceAperturePriority = parsePropBool(sd, "force_ap_mode", false);
+            displayMode = clampIdx(parsePropInt(sd, "display_mode", DISP_FULL), 4);
+            fastUvCache = parsePropBool(sd, "fast_uv_cache", true);
+
+            grainLevel = clampIdx(parsePropInt(sd, "grain_level", 2), GRAIN_NAMES.length);
+            grainSize = clampIdx(parsePropInt(sd, "grain_size", 2), GRAIN_SIZE_NAMES.length);
+            grainTexture = clampIdx(parsePropInt(sd, "grain_tex", 1), GRAIN_TEX_NAMES.length);
+            grainColor = clampIdx(parsePropInt(sd, "grain_color", 0), GRAIN_COLOR_NAMES.length);
+            halationLevel = clampIdx(parsePropInt(sd, "halo_level", 1), HALO_NAMES.length);
+            halationRadius = clampIdx(parsePropInt(sd, "halo_radius", 2), HALO_RADIUS_NAMES.length);
+            halationThresh = clampIdx(parsePropInt(sd, "halo_thresh", 2), HALO_THRESH_NAMES.length);
+            halationAreaLimit = clampIdx(parsePropInt(sd, "halo_area_limit", 2), HALO_AREA_LIMIT_NAMES.length);
+        }
+
+        logLine("PrefsLoad: src=" + src + " g=" + grainLevel + " h=" + halationLevel
+                + " ha=" + halationAreaLimit + " fast=" + fastUvCache
+                + " mode=" + outputMode + " lut=" + savedLutTitle);
     }
 
-    private final Object prefsLock = new Object();
+    private static final Object PREFS_LOCK = new Object();
+    private long settingsSeq = 0L;
+    private long lastWrittenSeq = -1L;
 
     private static final class SettingsSnapshot {
         final String lutTitle;
@@ -200,12 +324,16 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
         final int halationRadius;
         final int halationThresh;
         final int halationAreaLimit;
+        final boolean fastUvCache;
+        final long seq;
+        final long savedAt;
 
         SettingsSnapshot(
                 String lutTitle, int outputMode, boolean evfSimEnabled,
                 boolean forceAperturePriority, int displayMode,
                 int grainLevel, int grainSize, int grainTexture, int grainColor,
-                int halationLevel, int halationRadius, int halationThresh, int halationAreaLimit) {
+                int halationLevel, int halationRadius, int halationThresh, int halationAreaLimit,
+                boolean fastUvCache, long seq, long savedAt) {
             this.lutTitle = lutTitle;
             this.outputMode = outputMode;
             this.evfSimEnabled = evfSimEnabled;
@@ -219,6 +347,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
             this.halationRadius = halationRadius;
             this.halationThresh = halationThresh;
             this.halationAreaLimit = halationAreaLimit;
+            this.fastUvCache = fastUvCache;
+            this.seq = seq;
+            this.savedAt = savedAt;
         }
     }
 
@@ -230,7 +361,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
         return new SettingsSnapshot(
                 title, outputMode, evfSimEnabled, forceAperturePriority, displayMode,
                 grainLevel, grainSize, grainTexture, grainColor,
-                halationLevel, halationRadius, halationThresh, halationAreaLimit
+                halationLevel, halationRadius, halationThresh, halationAreaLimit,
+                fastUvCache, ++settingsSeq, System.currentTimeMillis()
         );
     }
 
@@ -256,8 +388,48 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
         uiHandler.postDelayed(saveSettingsRunnable, SAVE_DEBOUNCE_MS);
     }
 
+    private void writeSdProps(SettingsSnapshot snap) {
+        FileOutputStream fos = null;
+        try {
+            File dir = CameraMediaStore.getFilmSimDir();
+            File tmp = new File(dir, "PREFS.TMP");
+            File dst = new File(dir, "PREFS.CFG");
+            Properties p = new Properties();
+            if (snap.lutTitle != null) p.setProperty("lut_title", snap.lutTitle);
+            p.setProperty("output_mode", Integer.toString(snap.outputMode));
+            p.setProperty("evf_sim", Boolean.toString(snap.evfSimEnabled));
+            p.setProperty("force_ap_mode", Boolean.toString(snap.forceAperturePriority));
+            p.setProperty("display_mode", Integer.toString(snap.displayMode));
+            p.setProperty("fx_v2_migrated", "true");
+            p.setProperty("grain_level", Integer.toString(snap.grainLevel));
+            p.setProperty("grain_size", Integer.toString(snap.grainSize));
+            p.setProperty("grain_tex", Integer.toString(snap.grainTexture));
+            p.setProperty("grain_color", Integer.toString(snap.grainColor));
+            p.setProperty("halo_level", Integer.toString(snap.halationLevel));
+            p.setProperty("halo_radius", Integer.toString(snap.halationRadius));
+            p.setProperty("halo_thresh", Integer.toString(snap.halationThresh));
+            p.setProperty("halo_area_limit", Integer.toString(snap.halationAreaLimit));
+            p.setProperty("fast_uv_cache", Boolean.toString(snap.fastUvCache));
+            p.setProperty("saved_at", Long.toString(snap.savedAt));
+            fos = new FileOutputStream(tmp);
+            p.store(fos, "Zrno6 settings");
+            fos.close();
+            fos = null;
+            if (dst.exists()) dst.delete();
+            tmp.renameTo(dst);
+        } catch (Throwable t) {
+            logLine("PrefsSave: sd err=" + t);
+        } finally {
+            if (fos != null) {
+                try { fos.close(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
     private void writeSettingsSnapshot(SettingsSnapshot snap) {
-        synchronized (prefsLock) {
+        synchronized (PREFS_LOCK) {
+            if (snap.seq < lastWrittenSeq) return;
+            lastWrittenSeq = snap.seq;
             try {
                 SharedPreferences.Editor ed = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit();
                 if (snap.lutTitle != null) {
@@ -276,8 +448,16 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
                 ed.putInt("halo_radius", snap.halationRadius);
                 ed.putInt("halo_thresh", snap.halationThresh);
                 ed.putInt("halo_area_limit", snap.halationAreaLimit);
-                ed.commit();
-            } catch (Throwable ignored) {}
+                ed.putBoolean("fast_uv_cache", snap.fastUvCache);
+                ed.putLong("saved_at", snap.savedAt);
+                boolean ok = ed.commit();
+                if (!ok) {
+                    logLine("PrefsSave: sp commit=false");
+                }
+            } catch (Throwable t) {
+                logLine("PrefsSave: sp err=" + t);
+            }
+            writeSdProps(snap);
         }
     }
 
@@ -421,6 +601,15 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
         }
     };
 
+    private final Runnable clearStatusRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!takingPicture) {
+                setStatusMessage("Ready");
+            }
+        }
+    };
+
     private final Runnable fnLongPressRunnable = new Runnable() {
         @Override
         public void run() {
@@ -479,6 +668,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        installCrashHandler();
         setContentView(R.layout.activity_main);
 
         rightSidebar = (LinearLayout) findViewById(R.id.rightSidebar);
@@ -598,6 +788,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
             @Override
             public void run() {
                 final List<LutLoader.LutEntry> sdLuts = LutLoader.discoverSdLuts();
+                final List<LovedLooksStore.LovedLook> loadedLoved = LovedLooksStore.load();
                 try {
                     final int bundledMatch = currentLutIndex;
                     LutLoader.LoadedLut loaded = LutLoader.load(MainActivity.this, lutEntries.get(bundledMatch));
@@ -616,6 +807,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
+                            if (loadedLoved != null) {
+                                lovedLooks = loadedLoved;
+                            }
                             if (!sdLuts.isEmpty()) {
                                 lutEntries.addAll(sdLuts);
                                 rebuildCategoryCache();
@@ -636,6 +830,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
     @Override
     protected void onResume() {
         super.onResume();
+        launchingChild = false;
         displayManager = DisplayManager.create(this);
         displayManager.addListener(this);
         displayManager.setColorDepth(DisplayManager.ColorDepth.LOW);
@@ -690,6 +885,11 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
             @Override
             public LutLoader.LoadedLut getActiveLut() {
                 return activeLut;
+            }
+
+            @Override
+            public String getActiveLutTitle() {
+                return (activeLutEntry != null) ? activeLutEntry.title : null;
             }
 
             @Override
@@ -748,6 +948,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
         uiHandler.removeCallbacks(saveSettingsRunnable);
         writeSettingsSnapshot(captureSettingsSnapshot());
         uiHandler.removeCallbacks(applyPreviewRunnable);
+        uiHandler.removeCallbacks(clearStatusRunnable);
         if (pendingLutLoadRunnable != null) {
             uiHandler.removeCallbacks(pendingLutLoadRunnable);
             pendingLutLoadRunnable = null;
@@ -755,6 +956,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
         uiHandler.removeCallbacks(modeDialDebounceRunnable);
         uiHandler.removeCallbacks(fnLongPressRunnable);
         uiHandler.removeCallbacks(hidePickerRunnable);
+        uiHandler.removeCallbacks(clearStatusRunnable);
         uiHandler.removeCallbacks(shutterWatchdogRunnable);
         fnKeyDown = false;
         fnLongPressFired = false;
@@ -781,8 +983,15 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
     }
 
     @Override
+    public void onLowMemory() {
+        super.onLowMemory();
+        NativeLut.releaseCache();
+    }
+
+    @Override
     protected void onDestroy() {
         super.onDestroy();
+        NativeLut.releaseCache();
         hwPipeline.shutdown();
         bgExecutor.shutdown();
     }
@@ -1078,6 +1287,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
 
     private void schedulePreviewApply() {
         uiHandler.removeCallbacks(applyPreviewRunnable);
+        uiHandler.removeCallbacks(clearStatusRunnable);
         uiHandler.postDelayed(applyPreviewRunnable, PREVIEW_DEBOUNCE_MS);
     }
 
@@ -1147,6 +1357,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
     private void rebuildCategoryCache() {
         cachedCategories.clear();
         cachedCategoryIndices.clear();
+        cachedCategories.add(CAT_LOVED);
+        cachedCategoryIndices.put(CAT_LOVED, new ArrayList<Integer>());
         if (lutEntries == null) return;
         for (int i = 0; i < lutEntries.size(); i++) {
             String cat = lutEntries.get(i).category;
@@ -1174,21 +1386,39 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
     private void stepLutCategory(int delta) {
         List<String> cats = getCategories();
         if (cats.isEmpty()) return;
-        String curCat = (lutEntries != null && currentLutIndex >= 0 && currentLutIndex < lutEntries.size())
-                ? lutEntries.get(currentLutIndex).category : cats.get(0);
+        String curCat = inLovedCategory ? CAT_LOVED
+                : ((lutEntries != null && currentLutIndex >= 0 && currentLutIndex < lutEntries.size())
+                ? lutEntries.get(currentLutIndex).category : cats.get(0));
         int cIdx = cats.indexOf(curCat);
         if (cIdx < 0) cIdx = 0;
         cIdx = (cIdx + delta + cats.size()) % cats.size();
-        List<Integer> items = getCategoryIndices(cats.get(cIdx));
-        if (!items.isEmpty()) {
-            currentLutIndex = items.get(0);
-            loadSelectedLut(true);
-            saveSettings();
+        String nextCat = cats.get(cIdx);
+        pendingDeleteLovedIdx = -1;
+        if (CAT_LOVED.equals(nextCat)) {
+            inLovedCategory = true;
+            lovedCursor = lovedLooks.isEmpty() ? 0 : 1;
+        } else {
+            inLovedCategory = false;
+            List<Integer> items = getCategoryIndices(nextCat);
+            if (!items.isEmpty()) {
+                currentLutIndex = items.get(0);
+                loadSelectedLut(true);
+                saveSettings();
+            }
+            uiHandler.removeCallbacks(clearStatusRunnable);
+            setStatusMessage("Ready");
         }
         showPicker(PICKER_LUT);
     }
 
     private void stepLutInCategory(int delta) {
+        if (inLovedCategory) {
+            int n = lovedLooks.size() + 1;
+            lovedCursor = (lovedCursor + delta + n) % n;
+            pendingDeleteLovedIdx = -1;
+            showPicker(PICKER_LUT);
+            return;
+        }
         if (lutEntries == null || lutEntries.isEmpty()) return;
         String curCat = lutEntries.get(currentLutIndex).category;
         List<Integer> items = getCategoryIndices(curCat);
@@ -1199,11 +1429,85 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
         currentLutIndex = items.get(pos);
         loadSelectedLut(true);
         saveSettings();
+        uiHandler.removeCallbacks(clearStatusRunnable);
+        setStatusMessage("Ready");
         showPicker(PICKER_LUT);
     }
 
+    private void saveCurrentAsLovedLook() {
+        if (lutEntries == null || lutEntries.isEmpty()) return;
+        String title = lutEntries.get(currentLutIndex).title;
+        String name = LovedLooksStore.makeName(title, grainLevel, halationLevel, lovedLooks);
+        LovedLooksStore.LovedLook look = new LovedLooksStore.LovedLook(
+                name, title,
+                grainLevel, grainSize, grainTexture, grainColor,
+                halationLevel, halationRadius, halationThresh, halationAreaLimit
+        );
+        lovedLooks.add(look);
+        final List<LovedLooksStore.LovedLook> copy = new ArrayList<LovedLooksStore.LovedLook>(lovedLooks);
+        bgExecutor.submit(new Runnable() {
+            @Override
+            public void run() {
+                LovedLooksStore.save(copy);
+            }
+        });
+        lovedCursor = lovedLooks.size();
+        pendingDeleteLovedIdx = -1;
+        showPicker(PICKER_LUT);
+        showInlineStatus("Look saved", false);
+    }
+
+    private void applyLovedLook(int lookIdx) {
+        if (lookIdx < 0 || lookIdx >= lovedLooks.size()) return;
+        LovedLooksStore.LovedLook look = lovedLooks.get(lookIdx);
+        int matched = findLutIndexByTitle(look.lutTitle);
+        if (matched >= 0) {
+            currentLutIndex = matched;
+        }
+        grainLevel = clampIdx(look.grainLevel, GRAIN_NAMES.length);
+        grainSize = clampIdx(look.grainSize, GRAIN_SIZE_NAMES.length);
+        grainTexture = clampIdx(look.grainTexture, GRAIN_TEX_NAMES.length);
+        grainColor = clampIdx(look.grainColor, GRAIN_COLOR_NAMES.length);
+        halationLevel = clampIdx(look.halationLevel, HALO_NAMES.length);
+        halationRadius = clampIdx(look.halationRadius, HALO_RADIUS_NAMES.length);
+        halationThresh = clampIdx(look.halationThresh, HALO_THRESH_NAMES.length);
+        halationAreaLimit = clampIdx(look.halationAreaLimit, HALO_AREA_LIMIT_NAMES.length);
+        inLovedCategory = false;
+        pendingDeleteLovedIdx = -1;
+        loadSelectedLut(true);
+        saveSettings();
+        closePicker();
+        showInlineStatus("Look applied", true);
+    }
+
+    private void handleLovedDeletePress() {
+        int lookIdx = lovedCursor - 1;
+        if (lookIdx < 0 || lookIdx >= lovedLooks.size()) return;
+        long now = System.currentTimeMillis();
+        if (pendingDeleteLovedIdx == lookIdx && now <= pendingDeleteExpiresMs) {
+            lovedLooks.remove(lookIdx);
+            final List<LovedLooksStore.LovedLook> copy = new ArrayList<LovedLooksStore.LovedLook>(lovedLooks);
+            bgExecutor.submit(new Runnable() {
+                @Override
+                public void run() {
+                    LovedLooksStore.save(copy);
+                }
+            });
+            pendingDeleteLovedIdx = -1;
+            if (lovedCursor > lovedLooks.size()) lovedCursor = lovedLooks.size();
+            showPicker(PICKER_LUT);
+            showInlineStatus("Look deleted", false);
+        } else {
+            pendingDeleteLovedIdx = lookIdx;
+            pendingDeleteExpiresMs = now + 3000L;
+            renderLutMenu();
+        }
+    }
+
     private static String categoryDescription(String cat) {
-        if (LutLoader.CAT_KODAK.equals(cat)) {
+        if (CAT_LOVED.equals(cat)) {
+            return "Saved Film Stock + FX recipes stored on SD (/FILMSIM/LOVED.CFG).";
+        } else if (LutLoader.CAT_KODAK.equals(cat)) {
             return "Classic Kodak & Agfa negative and slide emulsions with warm skin tones and rich color.";
         } else if (LutLoader.CAT_CINEMA.equals(cat)) {
             return "Cinematic color grading looks: Bleach Bypass and Teal & Orange.";
@@ -1222,6 +1526,51 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
     private void renderLutMenu() {
         if (lutMenuBox == null || lutEntries == null || lutEntries.isEmpty()) return;
         List<String> cats = getCategories();
+        if (inLovedCategory) {
+            int cIdx = Math.max(0, cats.indexOf(CAT_LOVED));
+            lutMenuCatText.setText("FILM STOCK  ·  ◀  " + CAT_LOVED + " (" + (cIdx + 1) + "/" + cats.size() + ")  ▶");
+            int total = lovedLooks.size() + 1;
+            if (lovedCursor < 0) lovedCursor = 0;
+            if (lovedCursor >= total) lovedCursor = total - 1;
+            int winStart = 0;
+            if (total > lutMenuRows.length) {
+                winStart = Math.max(0, Math.min(lovedCursor - 2, total - lutMenuRows.length));
+            }
+            for (int r = 0; r < lutMenuRows.length; r++) {
+                TextView tv = lutMenuRows[r];
+                int idx = winStart + r;
+                if (idx < total) {
+                    boolean sel = (idx == lovedCursor);
+                    String label = (idx == 0) ? "+ Save Current Look" : lovedLooks.get(idx - 1).name;
+                    tv.setVisibility(View.VISIBLE);
+                    tv.setText((sel ? "▸ " : "  ") + label);
+                    tv.setTextColor(sel ? COL_AMBER : COL_CREAM);
+                    tv.setBackgroundColor(sel ? COL_AMBER_BG : Color.TRANSPARENT);
+                } else {
+                    tv.setVisibility(View.GONE);
+                }
+            }
+            if (lovedCursor == 0) {
+                String curTitle = lutEntries.get(currentLutIndex).title;
+                if (lutInfoTitleText != null) lutInfoTitleText.setText("SAVE: " + curTitle.toUpperCase(Locale.US));
+                if (lutInfoDescText != null) lutInfoDescText.setText("Press OK to save current Film Stock + Grain/Halation settings.");
+            } else {
+                int lookIdx = lovedCursor - 1;
+                LovedLooksStore.LovedLook lk = lovedLooks.get(lookIdx);
+                if (lutInfoTitleText != null) {
+                    lutInfoTitleText.setText(lk.name.toUpperCase(Locale.US) + "  ·  " + lovedCursor + "/" + lovedLooks.size());
+                }
+                if (lutInfoDescText != null) {
+                    if (pendingDeleteLovedIdx == lookIdx && System.currentTimeMillis() <= pendingDeleteExpiresMs) {
+                        lutInfoDescText.setText("Press DELETE again within 3s to remove '" + lk.name + "'.");
+                    } else {
+                        lutInfoDescText.setText("OK: Apply look  ·  DEL: Delete  ·  Left/Right: Categories");
+                    }
+                }
+            }
+            return;
+        }
+
         String curCat = lutEntries.get(currentLutIndex).category;
         int cIdx = Math.max(0, cats.indexOf(curCat));
         List<Integer> items = getCategoryIndices(curCat);
@@ -1267,6 +1616,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
             case 5: return HALO_RADIUS_NAMES[halationRadius];
             case 6: return HALO_THRESH_NAMES[halationThresh];
             case 7: return HALO_AREA_LIMIT_NAMES[halationAreaLimit];
+            case 8: return LUT_SPEED_NAMES[fastUvCache ? 1 : 0];
             default: return "";
         }
     }
@@ -1330,6 +1680,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
             case 7:
                 halationAreaLimit = (halationAreaLimit + delta + HALO_AREA_LIMIT_NAMES.length) % HALO_AREA_LIMIT_NAMES.length;
                 break;
+            case 8:
+                fastUvCache = !fastUvCache;
+                break;
         }
         saveSettings();
         updateHud(null);
@@ -1372,6 +1725,10 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
     }
 
     private void showPicker(int mode) {
+        if (mode == PICKER_LUT && activePicker != PICKER_LUT) {
+            inLovedCategory = false;
+            pendingDeleteLovedIdx = -1;
+        }
         activePicker = mode;
         updateMenuBackdrop();
         if (mode == PICKER_LUT) {
@@ -1409,6 +1766,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
 
     private void showInlineStatus(String msg, boolean peekCleanHud) {
         updateHud(msg);
+        uiHandler.removeCallbacks(clearStatusRunnable);
+        uiHandler.postDelayed(clearStatusRunnable, STATUS_CLEAR_MS);
         if (peekCleanHud && displayMode == DISP_CLEAN) {
             if (isEvfActive) {
                 if (evfTopBar != null) evfTopBar.setVisibility(View.VISIBLE);
@@ -1425,6 +1784,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
 
     private void closePicker() {
         activePicker = PICKER_NONE;
+        inLovedCategory = false;
+        pendingDeleteLovedIdx = -1;
         uiHandler.removeCallbacks(hidePickerRunnable);
         if (lutMenuBox != null) lutMenuBox.setVisibility(View.INVISIBLE);
         if (fxMenuBox != null) fxMenuBox.setVisibility(View.INVISIBLE);
@@ -1725,6 +2086,7 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
         takingPicture = true;
         awaitingRawDevelop = true;
         uiHandler.removeCallbacks(applyPreviewRunnable);
+        uiHandler.removeCallbacks(clearStatusRunnable);
 
         setStatusMessage("Shooting...");
         uiHandler.removeCallbacks(shutterWatchdogRunnable);
@@ -1793,18 +2155,28 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
                 else cycleDisplayMode();
                 return true;
             case ScalarInput.ISV_KEY_ENTER:
-                if (activePicker != PICKER_NONE) closePicker();
-                else toggleEvfMode();
+                if (activePicker == PICKER_LUT && inLovedCategory) {
+                    if (lovedCursor == 0) saveCurrentAsLovedLook();
+                    else applyLovedLook(lovedCursor - 1);
+                } else if (activePicker != PICKER_NONE) {
+                    closePicker();
+                } else {
+                    toggleEvfMode();
+                }
                 return true;
             case ScalarInput.ISV_KEY_STASTOP:
                 if (activePicker == PICKER_GRAIN) closePicker();
                 else showPicker(PICKER_GRAIN);
                 return true;
             case ScalarInput.ISV_KEY_AEL:
-                startActivity(new Intent(this, WifiTransferActivity.class));
+                if (launchingChild || event.getRepeatCount() > 0) return true;
+                launchingChild = true;
+                startActivity(new Intent(this, WifiTransferActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP));
                 return true;
             case ScalarInput.ISV_KEY_PLAY:
-                startActivity(new Intent(this, PlaybackActivity.class));
+                if (launchingChild || event.getRepeatCount() > 0) return true;
+                launchingChild = true;
+                startActivity(new Intent(this, PlaybackActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP));
                 return true;
             case ScalarInput.ISV_KEY_FN:
                 if (!fnKeyDown) {
@@ -1834,7 +2206,9 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
                 return true;
             case ScalarInput.ISV_KEY_DELETE:
             case ScalarInput.ISV_KEY_SK2:
-                if (activePicker != PICKER_NONE) {
+                if (activePicker == PICKER_LUT && inLovedCategory && lovedCursor >= 1) {
+                    handleLovedDeletePress();
+                } else if (activePicker != PICKER_NONE) {
                     closePicker();
                 } else {
                     toggleFocusMode();
@@ -1887,8 +2261,14 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
             return true;
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
-            if (activePicker != PICKER_NONE) closePicker();
-            else toggleEvfMode();
+            if (activePicker == PICKER_LUT && inLovedCategory) {
+                if (lovedCursor == 0) saveCurrentAsLovedLook();
+                else applyLovedLook(lovedCursor - 1);
+            } else if (activePicker != PICKER_NONE) {
+                closePicker();
+            } else {
+                toggleEvfMode();
+            }
             return true;
         }
         if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_MENU) {

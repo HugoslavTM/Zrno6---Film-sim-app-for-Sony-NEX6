@@ -663,7 +663,7 @@ Java_com_nex6_filmsim_NativeLut_checkHwPipeline(JNIEnv *env, jclass cls) {
 static uint32_t *s_uvArena = NULL;
 static uint32_t s_uvArenaCap = 0;
 static uint32_t *s_uvPtr[65536];
-static uint8_t s_uvReady[65536];
+static uint16_t s_uvReady[65536];
 static uint16_t s_uvSlotOwner[UV_MAX_CAP];
 static uint8_t s_uvSlotValid[UV_MAX_CAP];
 static uint16_t s_uvFreeSlots[UV_MAX_CAP];
@@ -820,7 +820,7 @@ static void box_blur_1d_v(const uint8_t *src, uint8_t *dst, int gw, int gh, int 
 }
 
 static const uint8_t kHaloPostLut[256] = {
-      0,   5,   8,  10,  13,  15,  17,  19,  21,  23,  25,  27,  28,  30,  32,  33,
+      0,   0,   0,   0,  13,  15,  17,  19,  21,  23,  25,  27,  28,  30,  32,  33,
      35,  36,  38,  39,  41,  42,  44,  45,  47,  48,  49,  51,  52,  53,  55,  56,
      57,  59,  60,  61,  62,  64,  65,  66,  67,  68,  70,  71,  72,  73,  74,  75,
      77,  78,  79,  80,  81,  82,  83,  85,  86,  87,  88,  89,  90,  91,  92,  93,
@@ -962,7 +962,7 @@ typedef struct {
     int strideB;
     const int *idxLut;
     const int *fracLut;
-    const uint8_t *readySnapshot;
+    const uint16_t *readySnapshot;
     int grainStrength;
     int grainSize;
     int grainTexture;
@@ -975,6 +975,7 @@ typedef struct {
     int haloGw;
     int haloGh;
     int halfRes;
+    int fastUv;
     int singleThread;
     uint32_t rng;
 } uyvy_worker_t;
@@ -1008,7 +1009,7 @@ static uint64_t uyvy_eval_direct(
 __attribute__((noinline))
 static uint64_t uyvy_cache_miss(
     const uyvy_worker_t *wkr,
-    uint8_t *localReady, uint8_t **localDeniedPtr,
+    uint16_t *localReady, uint8_t **localDeniedPtr,
     uint32_t uv, uint32_t mask, uint32_t y0, uint32_t y1
 ) {
     uint8_t *localDenied = localDeniedPtr ? *localDeniedPtr : NULL;
@@ -1048,10 +1049,10 @@ static uint64_t uyvy_cache_miss(
         int dR = (359 * cr) >> 8;
         int dG = (88 * cb + 183 * cr) >> 8;
         int dB = (454 * cb) >> 8;
-        for (uint32_t bit = 0; bit < 8; bit++) {
+        for (uint32_t bit = 0; bit < 16; bit++) {
             if (missing & (1u << bit)) {
-                int baseY = (int)(bit << 5);
-                for (int j = 0; j < 32; j++) {
+                int baseY = (int)(bit << 4);
+                for (int j = 0; j < 16; j++) {
                     int y = baseY + j;
                     int ro, go, bo;
                     eval_lut_tetra_fast(wkr->lut8, wkr->strideG, wkr->strideB, wkr->idxLut, wkr->fracLut,
@@ -1060,10 +1061,10 @@ static uint64_t uyvy_cache_miss(
                 }
             }
         }
-        s_uvReady[uv] |= (uint8_t)missing;
+        s_uvReady[uv] |= (uint16_t)missing;
     }
 
-    uint8_t rdy = s_uvReady[uv];
+    uint16_t rdy = s_uvReady[uv];
     if (!wkr->singleThread) pthread_mutex_unlock(&s_uvLocks[uv & 63u]);
     localReady[uv] = rdy;
     return ((uint64_t)blk[y1] << 32) | (uint64_t)blk[y0];
@@ -1082,14 +1083,16 @@ __attribute__((noinline))
 static void apply_lut_row_full(
     uint32_t *lp, unsigned pairs,
     const uyvy_worker_t *wkr,
-    uint8_t *localReady, uint8_t **localDeniedPtr
+    uint16_t *localReady, uint8_t **localDeniedPtr
 ) {
     uint32_t * const *uvPtr = s_uvPtr;
     uint32_t *end = lp + pairs;
+    const uint32_t uvMask = wkr->fastUv ? 0xFEu : 0xFFu;
+    const uint32_t uvOr = wkr->fastUv ? 1u : 0u;
     if (!localReady) {
         while (lp != end) {
             uint32_t px = *lp;
-            uint32_t uv = ((px & 0xFFu) << 8) | ((px >> 16) & 0xFFu);
+            uint32_t uv = (((px & uvMask) | uvOr) << 8) | (((px >> 16) & uvMask) | uvOr);
             uint32_t y0 = (px >> 8) & 0xFFu;
             uint32_t y1 = px >> 24;
             uint64_t ab = uyvy_eval_direct(wkr, uv, y0, y1);
@@ -1103,18 +1106,18 @@ static void apply_lut_row_full(
         return;
     }
     uint32_t lastUv = 0xFFFFFFFFu, prevUv = 0xFFFFFFFFu;
-    uint8_t lastReady = 0, prevReady = 0;
+    uint16_t lastReady = 0, prevReady = 0;
     const uint32_t *lastBlk = NULL, *prevBlk = NULL;
     while (lp != end) {
         uint32_t px = *lp;
-        uint32_t uv = ((px & 0xFFu) << 8) | ((px >> 16) & 0xFFu);
+        uint32_t uv = (((px & uvMask) | uvOr) << 8) | (((px >> 16) & uvMask) | uvOr);
         uint32_t y0 = (px >> 8) & 0xFFu;
         uint32_t y1 = px >> 24;
-        uint32_t mask = (1u << (y0 >> 5)) | (1u << (y1 >> 5));
+        uint32_t mask = (1u << (y0 >> 4)) | (1u << (y1 >> 4));
         if (uv != lastUv) {
             if (uv == prevUv) {
                 uint32_t tUv = lastUv; lastUv = prevUv; prevUv = tUv;
-                uint8_t tR = lastReady; lastReady = prevReady; prevReady = tR;
+                uint16_t tR = lastReady; lastReady = prevReady; prevReady = tR;
                 const uint32_t *tB = lastBlk; lastBlk = prevBlk; prevBlk = tB;
             } else {
                 prevUv = lastUv; prevReady = lastReady; prevBlk = lastBlk;
@@ -1145,14 +1148,16 @@ __attribute__((noinline))
 static void apply_lut_row_half(
     uint32_t *lp, unsigned pairs,
     const uyvy_worker_t *wkr,
-    uint8_t *localReady, uint8_t **localDeniedPtr
+    uint16_t *localReady, uint8_t **localDeniedPtr
 ) {
     uint32_t * const *uvPtr = s_uvPtr;
     uint32_t *end = lp + pairs;
+    const uint32_t uvMask = wkr->fastUv ? 0xFEu : 0xFFu;
+    const uint32_t uvOr = wkr->fastUv ? 1u : 0u;
     if (!localReady) {
         while (lp != end) {
             uint32_t px = *lp;
-            uint32_t uv = ((px & 0xFFu) << 8) | ((px >> 16) & 0xFFu);
+            uint32_t uv = (((px & uvMask) | uvOr) << 8) | (((px >> 16) & uvMask) | uvOr);
             uint32_t ym = (((px >> 8) & 0xFFu) + (px >> 24)) >> 1;
             uint32_t a = (uint32_t)uyvy_eval_direct(wkr, uv, ym, ym);
             uint32_t nu = a & 0xFFu;
@@ -1163,17 +1168,17 @@ static void apply_lut_row_half(
         return;
     }
     uint32_t lastUv = 0xFFFFFFFFu, prevUv = 0xFFFFFFFFu;
-    uint8_t lastReady = 0, prevReady = 0;
+    uint16_t lastReady = 0, prevReady = 0;
     const uint32_t *lastBlk = NULL, *prevBlk = NULL;
     while (lp != end) {
         uint32_t px = *lp;
-        uint32_t uv = ((px & 0xFFu) << 8) | ((px >> 16) & 0xFFu);
+        uint32_t uv = (((px & uvMask) | uvOr) << 8) | (((px >> 16) & uvMask) | uvOr);
         uint32_t ym = (((px >> 8) & 0xFFu) + (px >> 24)) >> 1;
-        uint32_t mask = 1u << (ym >> 5);
+        uint32_t mask = 1u << (ym >> 4);
         if (uv != lastUv) {
             if (uv == prevUv) {
                 uint32_t tUv = lastUv; lastUv = prevUv; prevUv = tUv;
-                uint8_t tR = lastReady; lastReady = prevReady; prevReady = tR;
+                uint16_t tR = lastReady; lastReady = prevReady; prevReady = tR;
                 const uint32_t *tB = lastBlk; lastBlk = prevBlk; prevBlk = tB;
             } else {
                 prevUv = lastUv; prevReady = lastReady; prevBlk = lastBlk;
@@ -1231,9 +1236,10 @@ static void apply_halation_row(
             int nv = (int)((px >> 16) & 0xFFu);
             int ny1 = (int)(px >> 24);
 
-            int intDamp = (hVal < 170) ? 256 : (256 - ((hVal - 170) * 96) / 85);
+            int intDamp = (hVal < 170) ? 256 : (256 - (((hVal - 170) * 289) >> 8));
             if (intDamp < 160) intDamp = 160;
             int g = (((hVal * haloGain) >> 8) * intDamp) >> 8;
+            if (g <= 0) continue;
             int ym = (ny0 + ny1) >> 1;
             int edgeFade = (ym < 185) ? 256 : ((ym < 250) ? ((250 - ym) * 4) : 0);
             int dY = (g * 3) >> 3;
@@ -1288,20 +1294,35 @@ static void gen_luma_raw_row(
             }
         }
         unsigned x = 0;
-        for (; x + 1u < len; x += 2u) {
-            uint32_t r = xorshift32(&rng);
-            int f0 = (int)(r & 0x7Fu) + (int)((r >> 7) & 0x7Fu) - 127;
-            int f1 = (int)((r >> 14) & 0x7Fu) + (int)((r >> 21) & 0x7Fu) - 127;
-            int cv0 = coarseRow ? (int)coarseRow[x >> shift] : 0;
-            int cv1 = coarseRow ? (int)coarseRow[(x + 1u) >> shift] : 0;
-            out[x] = (int8_t)((cv0 * cw + f0 * fw) >> 3);
-            out[x + 1u] = (int8_t)((cv1 * cw + f1 * fw) >> 3);
-        }
-        if (x < len) {
-            uint32_t r = xorshift32(&rng);
-            int f0 = (int)(r & 0x7Fu) + (int)((r >> 7) & 0x7Fu) - 127;
-            int cv0 = coarseRow ? (int)coarseRow[x >> shift] : 0;
-            out[x] = (int8_t)((cv0 * cw + f0 * fw) >> 3);
+        if (coarseRow) {
+            for (; x + 1u < len; x += 2u) {
+                uint32_t r = xorshift32(&rng);
+                int f0 = (int)(r & 0x7Fu) + (int)((r >> 7) & 0x7Fu) - 127;
+                int f1 = (int)((r >> 14) & 0x7Fu) + (int)((r >> 21) & 0x7Fu) - 127;
+                int cv0 = (int)coarseRow[x >> shift];
+                int cv1 = (int)coarseRow[(x + 1u) >> shift];
+                out[x] = (int8_t)((cv0 * cw + f0 * fw) >> 3);
+                out[x + 1u] = (int8_t)((cv1 * cw + f1 * fw) >> 3);
+            }
+            if (x < len) {
+                uint32_t r = xorshift32(&rng);
+                int f0 = (int)(r & 0x7Fu) + (int)((r >> 7) & 0x7Fu) - 127;
+                int cv0 = (int)coarseRow[x >> shift];
+                out[x] = (int8_t)((cv0 * cw + f0 * fw) >> 3);
+            }
+        } else {
+            for (; x + 1u < len; x += 2u) {
+                uint32_t r = xorshift32(&rng);
+                int f0 = (int)(r & 0x7Fu) + (int)((r >> 7) & 0x7Fu) - 127;
+                int f1 = (int)((r >> 14) & 0x7Fu) + (int)((r >> 21) & 0x7Fu) - 127;
+                out[x] = (int8_t)((f0 * fw) >> 3);
+                out[x + 1u] = (int8_t)((f1 * fw) >> 3);
+            }
+            if (x < len) {
+                uint32_t r = xorshift32(&rng);
+                int f0 = (int)(r & 0x7Fu) + (int)((r >> 7) & 0x7Fu) - 127;
+                out[x] = (int8_t)((f0 * fw) >> 3);
+            }
         }
     }
     if (len > 0u) {
@@ -1596,14 +1617,14 @@ static void *uyvy_worker_entry(void *arg) {
     uyvy_worker_t *wkr = (uyvy_worker_t *)arg;
     size_t rowBytes = (size_t)wkr->pairs * 4u;
     uint8_t *rowBuf = (uint8_t *)malloc(rowBytes);
-    uint8_t *localReady = wkr->singleThread ? s_uvReady : (uint8_t *)malloc(65536);
+    uint16_t *localReady = wkr->singleThread ? s_uvReady : (uint16_t *)malloc(65536 * sizeof(uint16_t));
     uint8_t *localDenied = NULL;
     if (!rowBuf) {
         if (!wkr->singleThread) free(localReady);
         return NULL;
     }
     if (!wkr->singleThread && localReady && wkr->readySnapshot) {
-        memcpy(localReady, wkr->readySnapshot, 65536);
+        memcpy(localReady, wkr->readySnapshot, 65536 * sizeof(uint16_t));
     }
 
     unsigned pairs = wkr->pairs;
@@ -1870,7 +1891,8 @@ Java_com_nex6_filmsim_NativeLut_gradeOptimizedImage(
         return -112;
     }
 
-    uint32_t hash = (uint32_t)jLutHash;
+    int fastUv = (fxFlags >> 23) & 1;
+    uint32_t hash = (uint32_t)jLutHash ^ (fastUv ? 0x55AA55AAu : 0u);
     int totalEntries = lutSize * lutSize * lutSize * 3;
     int lutChanged = (hash != s_uvCacheHash || lutSize != s_uvCacheLutSize || !s_cachedLut8);
     if (lutChanged) {
@@ -1961,11 +1983,11 @@ Java_com_nex6_filmsim_NativeLut_gradeOptimizedImage(
     if ((unsigned)numWorkers > h) numWorkers = (h > 0) ? (int)h : 1;
     int singleThread = (numWorkers == 1) ? 1 : 0;
 
-    uint8_t *readySnapshot = NULL;
+    uint16_t *readySnapshot = NULL;
     if (!singleThread) {
-        readySnapshot = (uint8_t *)malloc(65536);
+        readySnapshot = (uint16_t *)malloc(65536 * sizeof(uint16_t));
         if (readySnapshot) {
-            memcpy(readySnapshot, s_uvReady, 65536);
+            memcpy(readySnapshot, s_uvReady, 65536 * sizeof(uint16_t));
         }
     }
 
@@ -2071,6 +2093,7 @@ Java_com_nex6_filmsim_NativeLut_gradeOptimizedImage(
         strips[t].haloGw = haloGw;
         strips[t].haloGh = haloGh;
         strips[t].halfRes = halfRes;
+        strips[t].fastUv = fastUv;
         strips[t].singleThread = singleThread;
         uint32_t rseed = shotSeed ^ ((uint32_t)(t + 1) * 0x85EBCA6Bu);
         strips[t].rng = rseed ? rseed : 0x12345678u;

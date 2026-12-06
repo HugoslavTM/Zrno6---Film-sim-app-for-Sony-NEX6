@@ -40,6 +40,17 @@ public class PlaybackActivity extends Activity implements DisplayManager.Listene
     private String batteryStr = "";
     private final ExecutorService decodeExecutor = Executors.newSingleThreadExecutor();
     private final AtomicInteger loadGen = new AtomicInteger(0);
+    private volatile boolean destroyed = false;
+
+    private boolean submitDecode(Runnable r) {
+        if (destroyed || isFinishing() || decodeExecutor.isShutdown()) return false;
+        try {
+            decodeExecutor.submit(r);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
 
     private List<CameraMediaStore.PhotoItem> photos = new ArrayList<CameraMediaStore.PhotoItem>();
     private int index = 0;
@@ -66,7 +77,7 @@ public class PlaybackActivity extends Activity implements DisplayManager.Listene
     private final LinkedHashMap<String, PreviewEntry> previewCache = new LinkedHashMap<String, PreviewEntry>(12, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, PreviewEntry> eldest) {
-            if (size() <= 8) return false;
+            if (size() <= 5) return false;
             PreviewEntry val = eldest.getValue();
             if (val != null && val.bitmap == displayedBitmap) return false;
             if (val != null && val.bitmap != null && !val.bitmap.isRecycled()) val.bitmap.recycle();
@@ -103,13 +114,16 @@ public class PlaybackActivity extends Activity implements DisplayManager.Listene
             }
         });
 
-        decodeExecutor.submit(new Runnable() {
+        submitDecode(new Runnable() {
             @Override
             public void run() {
+                if (destroyed || isFinishing()) return;
                 final List<CameraMediaStore.PhotoItem> found = CameraMediaStore.listPhotos(PlaybackActivity.this, 120);
+                if (destroyed || isFinishing()) return;
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
+                        if (destroyed || isFinishing()) return;
                         photos = found;
                         index = 0;
                         showCurrentPhoto();
@@ -125,7 +139,7 @@ public class PlaybackActivity extends Activity implements DisplayManager.Listene
         if (batteryMonitor != null) batteryMonitor.start();
         displayManager = DisplayManager.create(this);
         displayManager.addListener(this);
-        displayManager.setColorDepth(DisplayManager.ColorDepth.HIGH);
+        try { displayManager.setColorDepth(DisplayManager.ColorDepth.HIGH); } catch (Throwable ignored) {}
         refreshPixelAspect();
         applyZoomMatrix();
     }
@@ -135,17 +149,29 @@ public class PlaybackActivity extends Activity implements DisplayManager.Listene
         super.onPause();
         if (batteryMonitor != null) batteryMonitor.stop();
         if (displayManager != null) {
-            displayManager.setColorDepth(DisplayManager.ColorDepth.LOW);
+            try { displayManager.setColorDepth(DisplayManager.ColorDepth.LOW); } catch (Throwable ignored) {}
             displayManager.release();
             displayManager = null;
+        }
+        if (isFinishing()) {
+            loadGen.incrementAndGet();
+            releaseBitmaps();
         }
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        destroyed = true;
+        loadGen.incrementAndGet();
         decodeExecutor.shutdownNow();
-        imageView.setImageBitmap(null);
+        releaseBitmaps();
+    }
+
+    private void releaseBitmaps() {
+        if (imageView != null) {
+            imageView.setImageBitmap(null);
+        }
         synchronized (cacheLock) {
             for (PreviewEntry e : previewCache.values()) {
                 if (e != null && e.bitmap != null && !e.bitmap.isRecycled()) e.bitmap.recycle();
@@ -164,10 +190,12 @@ public class PlaybackActivity extends Activity implements DisplayManager.Listene
 
     @Override
     public void displayChanged(DisplayManager.Display display) {
+        if (destroyed || isFinishing()) return;
         refreshPixelAspect();
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                if (destroyed || isFinishing()) return;
                 applyZoomMatrix();
             }
         });
@@ -217,10 +245,10 @@ public class PlaybackActivity extends Activity implements DisplayManager.Listene
             return;
         }
 
-        decodeExecutor.submit(new Runnable() {
+        submitDecode(new Runnable() {
             @Override
             public void run() {
-                if (loadGen.get() != gen) return;
+                if (destroyed || isFinishing() || loadGen.get() != gen) return;
 
                 PreviewEntry sharp = null;
                 if (item.isFile && item.file != null) {
@@ -230,12 +258,12 @@ public class PlaybackActivity extends Activity implements DisplayManager.Listene
                     if (rawBmp != null) sharp = new PreviewEntry(rawBmp, 1);
                 }
 
-                if (sharp != null && sharp.bitmap != null && loadGen.get() == gen) {
+                if (sharp != null && sharp.bitmap != null && !destroyed && !isFinishing() && loadGen.get() == gen) {
                     final PreviewEntry ready = sharp;
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
-                            if (loadGen.get() != gen) {
+                            if (destroyed || isFinishing() || loadGen.get() != gen) {
                                 if (!ready.bitmap.isRecycled()) ready.bitmap.recycle();
                                 return;
                             }
@@ -248,11 +276,11 @@ public class PlaybackActivity extends Activity implements DisplayManager.Listene
                     scheduleNeighborPrefetch(gen, index);
                 } else if (sharp != null && sharp.bitmap != null) {
                     if (!sharp.bitmap.isRecycled()) sharp.bitmap.recycle();
-                } else if (loadGen.get() == gen) {
+                } else if (!destroyed && !isFinishing() && loadGen.get() == gen) {
                     runOnUiThread(new Runnable() {
                         @Override
                         public void run() {
-                            if (loadGen.get() == gen) {
+                            if (!destroyed && !isFinishing() && loadGen.get() == gen) {
                                 titleText.setText("Failed to load: " + item.displayName);
                             }
                         }
@@ -265,7 +293,7 @@ public class PlaybackActivity extends Activity implements DisplayManager.Listene
     private void scheduleNeighborPrefetch(final int gen, final int centerIdx) {
         if (photos == null || photos.size() <= 1) return;
         final int n = photos.size();
-        final int[] offsets = new int[]{1, -1, 2};
+        final int[] offsets = new int[]{1, -1};
         for (int off : offsets) {
             final int ni = (centerIdx + off + n) % n;
             final CameraMediaStore.PhotoItem nItem = photos.get(ni);
@@ -274,20 +302,24 @@ public class PlaybackActivity extends Activity implements DisplayManager.Listene
                 if (previewCache.get(nItem.dataPath) != null) continue;
             }
 
-            decodeExecutor.submit(new Runnable() {
+            submitDecode(new Runnable() {
                 @Override
                 public void run() {
-                    if (loadGen.get() != gen) return;
+                    if (destroyed || isFinishing() || loadGen.get() != gen) return;
                     synchronized (cacheLock) {
                         if (previewCache.get(nItem.dataPath) != null) return;
                     }
                     final PreviewEntry ready = decodePreviewEntry(nItem.file, 640, 480);
                     if (ready != null && ready.bitmap != null) {
+                        if (destroyed || isFinishing() || loadGen.get() != gen) {
+                            if (!ready.bitmap.isRecycled()) ready.bitmap.recycle();
+                            return;
+                        }
                         runOnUiThread(new Runnable() {
                             @Override
                             public void run() {
                                 boolean stored = false;
-                                if (loadGen.get() == gen) {
+                                if (!destroyed && !isFinishing() && loadGen.get() == gen) {
                                     synchronized (cacheLock) {
                                         if (previewCache.get(nItem.dataPath) == null) {
                                             previewCache.put(nItem.dataPath, ready);
@@ -501,16 +533,20 @@ public class PlaybackActivity extends Activity implements DisplayManager.Listene
         if (!item.isFile || item.file == null) return;
         final int gen = loadGen.get();
 
-        decodeExecutor.submit(new Runnable() {
+        submitDecode(new Runnable() {
             @Override
             public void run() {
-                if (loadGen.get() != gen || zoomIdx == 0) return;
+                if (destroyed || isFinishing() || loadGen.get() != gen || zoomIdx == 0) return;
                 final PreviewEntry ready = decodePreviewEntry(item.file, 1280, 960);
                 if (ready == null || ready.bitmap == null) return;
+                if (destroyed || isFinishing() || loadGen.get() != gen || zoomIdx == 0) {
+                    if (!ready.bitmap.isRecycled()) ready.bitmap.recycle();
+                    return;
+                }
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
-                        if (loadGen.get() != gen || zoomIdx == 0) {
+                        if (destroyed || isFinishing() || loadGen.get() != gen || zoomIdx == 0) {
                             if (!ready.bitmap.isRecycled()) ready.bitmap.recycle();
                             return;
                         }
@@ -650,6 +686,7 @@ public class PlaybackActivity extends Activity implements DisplayManager.Listene
                     exitZoom();
                     return true;
                 case ScalarInput.ISV_KEY_PLAY:
+                    if (event.getRepeatCount() > 0) return true;
                     finish();
                     return true;
             }
@@ -690,6 +727,7 @@ public class PlaybackActivity extends Activity implements DisplayManager.Listene
             case ScalarInput.ISV_KEY_SK1:
             case ScalarInput.ISV_KEY_DELETE:
             case ScalarInput.ISV_KEY_SK2:
+                if (event.getRepeatCount() > 0) return true;
                 finish();
                 return true;
         }
@@ -698,6 +736,7 @@ public class PlaybackActivity extends Activity implements DisplayManager.Listene
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP) { toggleCleanMode(); return true; }
         if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER) { enterZoom(); return true; }
         if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_MENU) {
+            if (event.getRepeatCount() > 0) return true;
             finish();
             return true;
         }
