@@ -36,6 +36,30 @@ It grades 16MP RAW+JPG and 4MP Fast JPG captures directly inside Sony's zero-cop
 
 All photos below were graded **directly in-camera on the Sony NEX-6** with zero external post-processing (resized for web display):
 
+### Before & After (Original RAW vs. Zrno6 In-Camera)
+
+#### Night Train Platform — Halation, Warm Highlights & Film Grain
+| Original (Unedited RAW) | Zrno6 (In-Camera SOOC) |
+| :---: | :---: |
+| ![Night platform original](docs/examples/ba_4302_orig.jpg) | ![Night platform Zrno6](docs/examples/ba_4302_zrno6.jpg) |
+
+#### Metro Underpass — Film Color Shift & Shadow Contrast
+| Original (Unedited RAW) | Zrno6 (In-Camera SOOC) |
+| :---: | :---: |
+| ![Metro underpass original](docs/examples/ba_4088_orig.jpg) | ![Metro underpass Zrno6](docs/examples/ba_4088_zrno6.jpg) |
+
+#### Hlavni Nadrazi — Fluorescent Tube Halation & Tonal Balance
+| Original (Unedited RAW) | Zrno6 (In-Camera SOOC) |
+| :---: | :---: |
+| <img src="docs/examples/ba_4318_orig.jpg" alt="Station bench original" width="380"> | <img src="docs/examples/ba_4318_zrno6.jpg" alt="Station bench Zrno6" width="380"> |
+
+#### Night Tram — Point-Source Halation & Organic Grain
+| Original (Unedited RAW) | Zrno6 (In-Camera SOOC) |
+| :---: | :---: |
+| <img src="docs/examples/ba_4404_orig.jpg" alt="Night tram original" width="380"> | <img src="docs/examples/ba_4404_zrno6.jpg" alt="Night tram Zrno6" width="380"> |
+
+### More Straight-Out-of-Camera Shots
+
 | | | |
 | :---: | :---: | :---: |
 | ![SOOC Sample 1](docs/examples/sooc_4090.jpg) | ![SOOC Sample 2](docs/examples/sooc_4156.jpg) | ![SOOC Sample 3](docs/examples/sooc_4198.jpg) |
