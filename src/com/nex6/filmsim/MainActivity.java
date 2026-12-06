@@ -1854,6 +1854,8 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
             dataLutMetaText.setText(e.category + " · " + (currentLutIndex + 1) + "/" + lutEntries.size());
         }
         dataModeText.setText(currentModeLabel);
+        dataModeText.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP,
+                (currentModeLabel != null && currentModeLabel.length() > 2) ? 16f : 26f);
         dataShutterText.setText(curShutterStr);
         dataApertureText.setText(curApertureStr);
         dataIsoText.setText(curIsoDisplay <= 0 ? "Auto" : String.valueOf(curIsoDisplay));
@@ -2046,6 +2048,11 @@ public class MainActivity extends Activity implements SurfaceHolder.Callback, Di
         if (activePicker == PICKER_GRAIN) { adjustFxValue(delta); return; }
         if (activePicker == PICKER_LUT) { stepLutInCategory(delta); return; }
         if (activePicker == PICKER_EV) { stepEv(delta); return; }
+        if (activePicker == PICKER_ISO) { stepIso(delta); return; }
+        if ("M".equals(currentModeLabel)) {
+            adjustShutter(delta);
+            return;
+        }
         stepIso(delta);
     }
 

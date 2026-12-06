@@ -66,9 +66,9 @@ public class CameraControls {
     }
 
     private static String modeLabelFromSceneMode(String sceneMode) {
-        if ("manual".equals(sceneMode)) return "M";
+        if ("manual-exposure".equals(sceneMode) || "manual".equals(sceneMode)) return "M";
         if ("aperture-priority".equals(sceneMode)) return "A";
-        if ("shutter-priority".equals(sceneMode)) return "S";
+        if ("shutter-speed".equals(sceneMode) || "shutter-priority".equals(sceneMode)) return "S";
         if ("program-auto".equals(sceneMode)) return "P";
         if ("auto".equals(sceneMode)) return "AUTO";
         return "A";
@@ -92,9 +92,9 @@ public class CameraControls {
 
             // Mode dial -> scene mode (only if dial position is valid)
             if (isValidModeDialStatus(dialStatus)) {
-                String targetMode = sceneModeFromDial(dialStatus);
                 List<String> supportedModes = params.getSupportedSceneModes();
-                if (supportedModes != null && supportedModes.contains(targetMode)) {
+                String targetMode = resolveSceneModeForDial(dialStatus, supportedModes);
+                if (targetMode != null) {
                     params.setSceneMode(targetMode);
                     dirty = true;
                 }
@@ -173,26 +173,45 @@ public class CameraControls {
         }
     }
 
-    private static String sceneModeFromDial(int dialStatus) {
+    private static String resolveSceneModeForDial(int dialStatus, List<String> supported) {
+        if (supported == null || supported.isEmpty()) return null;
+        String primary;
+        String fallback = null;
         switch (dialStatus) {
-            case ScalarInput.ISV_KEY_MODE_MANUAL: return "manual";
-            case ScalarInput.ISV_KEY_MODE_AEA: return "aperture-priority";
-            case ScalarInput.ISV_KEY_MODE_AES: return "shutter-priority";
-            case ScalarInput.ISV_KEY_MODE_PROGRAM: return "program-auto";
+            case ScalarInput.ISV_KEY_MODE_MANUAL:
+                primary = "manual-exposure";
+                fallback = "manual";
+                break;
+            case ScalarInput.ISV_KEY_MODE_AEA:
+                primary = "aperture-priority";
+                break;
+            case ScalarInput.ISV_KEY_MODE_AES:
+                primary = "shutter-speed";
+                fallback = "shutter-priority";
+                break;
+            case ScalarInput.ISV_KEY_MODE_PROGRAM:
+                primary = "program-auto";
+                break;
             case ScalarInput.ISV_KEY_MODE_AUTO:
-            case ScalarInput.ISV_KEY_MODE_HQAUTO: return "auto";
-            default: return "program-auto";
+            case ScalarInput.ISV_KEY_MODE_HQAUTO:
+                primary = "auto";
+                break;
+            default:
+                primary = "program-auto";
+                break;
         }
+        if (supported.contains(primary)) return primary;
+        if (fallback != null && supported.contains(fallback)) return fallback;
+        return null;
     }
 
     public static void applyModeDial(CameraEx cameraEx, int dialStatus) {
         if (cameraEx == null || !isValidModeDialStatus(dialStatus)) return;
-        String target = sceneModeFromDial(dialStatus);
         try {
             Camera normal = cameraEx.getNormalCamera();
             Camera.Parameters params = normal.getParameters();
-            List<String> supported = params.getSupportedSceneModes();
-            if (supported != null && supported.contains(target)) {
+            String target = resolveSceneModeForDial(dialStatus, params.getSupportedSceneModes());
+            if (target != null) {
                 params.setSceneMode(target);
                 normal.setParameters(params);
             }

@@ -92,7 +92,7 @@ Connect your phone via the on-camera QR codes to browse and download JPEGs direc
 | Button / Dial | Action |
 | :--- | :--- |
 | **Top Dial** | Aperture (`A`/`M`), Shutter (`S`), Program Shift (`P`), or active picker value |
-| **Rear Control Wheel** | ISO (default), or active picker / LUT stock |
+| **Rear Control Wheel** | Shutter (`M`), ISO (`A`/`S`/`P`), or active picker / LUT stock |
 | **Left** (`Drive`) | Open **LUT Category Menu** (`Left/Right`: Category, `Up/Down/Dial/Wheel`: Stock) |
 | **Right** | Open **ISO** picker / step ISO |
 | **Down** | Open **EV Compensation** picker / step EV |
